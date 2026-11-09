@@ -1,0 +1,19 @@
+# PAS 地图包导入接口
+
+独立编辑器项目 `D:\develop\godot\pas-map-editor` 生成 schema 2 的 `.pasmap`。本体的 `addons/pas_map_runtime` 只读取这种 JSON 地图包；包内的自定义 GDScript 会被预检拒绝。请勿把下载到临时目录的文件直接加入地图目录。
+
+## 接口
+
+- `map_package.gd::inspect(path)`：限制 16 MiB，校验结构和 16 个席位、至少四颗候选星星与一个撤离点，返回地图 ID、版本、字节数和 SHA-256。检查时不加载场景或执行地图脚本。
+- `map_install_prompt.gd::prepare(path, expected_sha256, source_label)`：只准备确认窗口；`show_prepared()` 展示来源、大小、SHA-256、脚本数量。用户点击“安装地图”后才调用安装接口，取消不安装。
+- `map_catalog.gd::install_confirmed(path, expected_sha256)`：再次校验原文件，复制到 `user://pas_maps/confirmed/`，写入期间及目标文件均检查 SHA-256。
+- `map_catalog.gd::list_maps()` 与 `resolve(map_id, sha256)`：列出已内置／已确认的地图，并用 ID 加内容校验值定位。来自网络的路径不能传给 `resolve`。
+- `map_loader.gd::load_map(map_id, sha256)`：返回脱离场景树的地图节点、版本、SHA-256 与 1–16 号出生位置；调用方负责挂载、按房间激活和绑定 `MatchNetworkBridge`。
+
+导入器把地图星星实例化为本体 `winning_point.gd`，撤离点实例化为 `wtable.tscn`。测试证明现有 `MatchNetworkBridge.bind_world(map, 0)` 能发现示例地图的四颗星星和一个撤离点。
+
+## 当前未接线的部分
+
+房间 UI 尚未调用这些接口；主机尚未公告地图 ID 与 SHA-256；ENet 尚未分块传输临时地图文件；地图还未挂入对局场景。多房间活动区域、门路由及地图事件也尚未由房主同步。地图陷阱暂只在独立编辑器测试角色上有伤害处理，不能声称在 PAS 联机中已经生效。自定义脚本的下载与执行仍需单独设计和授权，不能绕过现有预检。
+
+编辑器项目和本体各有一份格式代码；改动 schema 时必须同步，并用双项目测试验证示例包。示例文件在 `res://maps/packages/demo_map.pasmap`。
