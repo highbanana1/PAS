@@ -15,11 +15,11 @@ func activate_script() -> bool:
 	if compiled.reload() != OK: return false
 	var settings := [trigger, run_on_host, run_on_client, script_id, script_source]
 	set_script(compiled)
-	trigger = settings[0]
-	run_on_host = settings[1]
-	run_on_client = settings[2]
-	script_id = settings[3]
-	script_source = settings[4]
+	set("trigger", settings[0])
+	set("run_on_host", settings[1])
+	set("run_on_client", settings[2])
+	set("script_id", settings[3])
+	set("script_source", settings[4])
 	return true
 
 func dispatch(event_name: String, context: Dictionary, is_host: bool) -> void:
