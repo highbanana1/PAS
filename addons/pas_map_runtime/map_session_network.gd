@@ -10,6 +10,7 @@ signal player_travelled(player_id: String, room_id: String, position: Vector2)
 const Logic = preload("res://addons/pas_map_runtime/scripts/map_session.gd")
 const SERVER_ID := 1
 const DOOR_RANGE := 40.0
+const PLATFORM_UPDATE_TICKS := 6
 
 var _session: NetworkSession
 var _bridge: MatchNetworkBridge
@@ -17,6 +18,10 @@ var _map: Node2D
 var _logic: PASMapSession
 var _actor_resolver: Callable
 var _pending_snapshot: Dictionary = {}
+var _platforms: Dictionary = {}
+var _last_platform_sent_tick := -PLATFORM_UPDATE_TICKS
+var _last_platform_received_tick := -1
+var _platform_update_count := 0
 
 func configure(session: NetworkSession, bridge: MatchNetworkBridge,
 		map_root: Node2D, actor_resolver: Callable = Callable()) -> bool:
@@ -26,6 +31,13 @@ func configure(session: NetworkSession, bridge: MatchNetworkBridge,
 	_map = map_root
 	_actor_resolver = actor_resolver
 	_logic = Logic.new()
+	_platforms.clear()
+	for node in map_root.find_children("*", "AnimatableBody2D", true, false):
+		if node is PASMovingPlatform:
+			_platforms[String(map_root.get_path_to(node))] = node
+	_last_platform_sent_tick = -PLATFORM_UPDATE_TICKS
+	_last_platform_received_tick = -1
+	_platform_update_count = 0
 	var seed := int(Time.get_ticks_usec()) if session.is_host() else 0
 	if not _logic.configure(map_root, seed, session.is_host()): return false
 	if not session.is_host() and not _pending_snapshot.is_empty():
@@ -37,6 +49,30 @@ func reset_map() -> void:
 	_map = null
 	_logic = null
 	_pending_snapshot.clear()
+	_platforms.clear()
+	_last_platform_received_tick = -1
+	_platform_update_count = 0
+
+func get_platform_update_count() -> int:
+	return _platform_update_count
+
+func poll_platforms() -> void:
+	if _session == null or not _session.is_host() or _map == null \
+			or _platforms.is_empty() \
+			or String(_bridge.get_match_state().get("phase", "")) != "running":
+		return
+	var tick: int = _bridge.get_authority().get_tick()
+	if tick - _last_platform_sent_tick < PLATFORM_UPDATE_TICKS: return
+	_last_platform_sent_tick = tick
+	for peer_id in multiplayer.get_peers():
+		if not _session.get_identity_for_peer(peer_id).is_empty():
+			_send_platforms(peer_id, tick)
+
+func _send_platforms(peer_id: int, tick: int) -> void:
+	var positions := {}
+	for path in _platforms:
+		positions[path] = _platforms[path].position
+	_rpc_platforms.rpc_id(peer_id, String(_map.map_id), tick, positions)
 
 func is_configured() -> bool:
 	return _logic != null and _map != null
@@ -81,7 +117,22 @@ func send_current_state(peer_id: int) -> bool:
 	var state := _logic.get_snapshot()
 	if int(state.get("revision", 0)) <= 0: return false
 	_rpc_snapshot.rpc_id(peer_id, state)
+	if not _platforms.is_empty():
+		_send_platforms(peer_id, _bridge.get_authority().get_tick())
 	return true
+
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
+func _rpc_platforms(map_id: String, tick: int, positions: Dictionary) -> void:
+	if _session == null or _session.is_host() or _map == null \
+			or multiplayer.get_remote_sender_id() != SERVER_ID \
+			or map_id != String(_map.map_id) or tick <= _last_platform_received_tick:
+		return
+	_last_platform_received_tick = tick
+	_platform_update_count += 1
+	for path in positions:
+		var platform: PASMovingPlatform = _platforms.get(String(path)) as PASMovingPlatform
+		if is_instance_valid(platform) and positions[path] is Vector2:
+			platform.apply_network_target(positions[path])
 
 ## Called from local F input. The host still checks the authoritative actor
 ## position and current room before any movement is committed.

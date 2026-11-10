@@ -94,6 +94,7 @@ func _host(ready_path: String) -> void:
 				"players": _pvp._actors.size(), "phase": match_state.get("phase", ""),
 				"map_revision": _pvp._map_room.get_state().map_revision,
 				"route_revision": _pvp._map_session_network.get_snapshot().revision,
+				"platform_x": _pvp._active_map.get_node("Room02/MovingPlatform").position.x,
 				"travel_room": _travel.get("room_id", "")})
 			break
 		await create_timer(0.05).timeout
@@ -121,6 +122,7 @@ func _client() -> void:
 		var state: Dictionary = _pvp._bridge.get_match_state()
 		if ready_revision == 3 and _saw_original_after_switch \
 				and _pvp._bridge.has_baseline() \
+				and _pvp._map_session_network.get_platform_update_count() > 0 \
 				and String(state.get("phase", "")) == "running" \
 				and int(_pvp._map_session_network.get_snapshot().get("revision", 0)) >= 2 \
 				and _pvp._active_map.get_node("Room01/BridgeReveal").visible:
@@ -142,6 +144,8 @@ func _client() -> void:
 				"sha256": _pvp._map_room.get_state().sha256,
 				"map_revision": map_revision,
 				"saw_original": _saw_original_after_switch,
+				"platform_updates": _pvp._map_session_network.get_platform_update_count(),
+				"platform_x": _pvp._active_map.get_node("Room02/MovingPlatform").position.x,
 				"actors": _pvp._actors.size(), "baseline": true,
 				"phase": state.phase,
 				"route_revision": _pvp._map_session_network.get_snapshot().revision,

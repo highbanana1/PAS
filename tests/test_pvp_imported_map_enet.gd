@@ -42,6 +42,9 @@ func _run() -> void:
 		and int(host.get("map_revision", 0)) == 3 \
 		and int(client.get("map_revision", 0)) == 3 \
 		and bool(client.get("saw_original", false)) \
+		and int(client.get("platform_updates", 0)) > 0 \
+		and absf(float(host.get("platform_x", -1000.0)) \
+			- float(client.get("platform_x", 1000.0))) < 16.0 \
 		and bool(client.get("baseline", false)) \
 		and String(host.get("travel_room", "")) == "room_02" \
 		and String(host.get("travel_room", "")) == String(client.get("travel_room", ""))

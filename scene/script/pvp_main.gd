@@ -69,6 +69,7 @@ func _process(_delta: float) -> void:
 	if is_instance_valid(_active_map) and is_instance_valid(_map_session_network) \
 			and _bridge.is_host_authority():
 		_map_session_network.poll_star_events()
+		_map_session_network.poll_platforms()
 	_spectator_camera.update_view(local_id, _actors, _bridge)
 
 ## 从桥读取权威比赛阶段，覆盖等待界面之外的状态文本。
