@@ -30,6 +30,8 @@ func configure(session: NetworkSession) -> void:
 	_session = session
 	if not session.player_joined.is_connected(_on_player_joined):
 		session.player_joined.connect(_on_player_joined)
+	if not session.player_resumed.is_connected(_on_player_joined):
+		session.player_resumed.connect(_on_player_joined)
 	if not session.player_left.is_connected(_on_player_left):
 		session.player_left.connect(_on_player_left)
 	if not session.session_closed.is_connected(_on_session_closed):

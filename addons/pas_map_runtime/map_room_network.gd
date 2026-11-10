@@ -28,6 +28,7 @@ func configure(session: NetworkSession, transfer: PASMapTransfer,
 	if session.is_host():
 		bridge.set_baseline_peer_gate(_allow_baseline)
 		session.player_joined.connect(_on_player_joined)
+		session.player_resumed.connect(_on_player_joined)
 		session.player_left.connect(_on_player_left)
 	else:
 		_prompt = Prompt.new()
