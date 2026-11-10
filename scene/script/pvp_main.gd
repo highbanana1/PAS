@@ -22,6 +22,7 @@ const MapSessionNetworkScript = preload("res://addons/pas_map_runtime/map_sessio
 var _session: NetworkSession
 var _bridge: MatchNetworkBridge
 var _actors: Dictionary = {}
+var _actor_seats: Dictionary = {}
 var _saved_identity: Dictionary = {}
 var _last_address: String = "127.0.0.1"
 var _lobby: PvpLobby
@@ -32,6 +33,8 @@ var _map_room: Node
 var _map_session_network: Node
 var _active_map: Node2D
 var _map_spawns: Dictionary = {}
+var _mounted_map_revision := 0
+var _mounted_map_sha := ""
 var _pending_identity: Dictionary = {}
 var _map_state_seen := false
 
@@ -54,6 +57,7 @@ func _ready() -> void:
 	_map_panel.name = "MapLobbyPanel"
 	add_child(_map_panel)
 	_map_panel.ready_requested.connect(_on_map_ready_requested)
+	_map_panel.map_selected.connect(_on_map_selected)
 
 ## 逐帧更新比赛结果文本与观战镜头；只让已撤离的本地玩家进入观战。
 func _process(_delta: float) -> void:
@@ -158,6 +162,9 @@ func _release_network() -> void:
 	if is_instance_valid(_active_map): _active_map.queue_free()
 	_active_map = null
 	_map_spawns.clear()
+	_mounted_map_revision = 0
+	_mounted_map_sha = ""
+	_actor_seats.clear()
 	_pending_identity.clear()
 	_map_state_seen = false
 	_set_embedded_world_active(true)
@@ -185,7 +192,7 @@ func _on_host_pressed() -> void:
 		return
 	_map_transfer.configure(_session)
 	_map_room.configure(_session, _map_transfer, _bridge)
-	_map_panel.set_connected(true)
+	_map_panel.set_connected(true, true)
 	if not String(selection.get("map_id", "")).is_empty():
 		var selected: Dictionary = _map_room.select_host_map(
 			String(selection.map_id), String(selection.sha256))
@@ -194,7 +201,6 @@ func _on_host_pressed() -> void:
 			_session.stop()
 			_set_connecting(false)
 			return
-	_bridge.bind_world(_get_world_root(), 0)
 	var identity: Dictionary = _session.get_local_identity()
 	_ensure_actor(String(identity.get("player_id", "")), true, int(identity.get("seat", 1)))
 	_lobby.show_host_start()
@@ -282,6 +288,7 @@ func _on_replicas_updated(_packet: Dictionary) -> void:
 		_bridge.unbind_player(StringName(id))
 		var actor: Node = _actors[id]
 		_actors.erase(id)
+		_actor_seats.erase(id)
 		if is_instance_valid(actor): actor.queue_free()
 	_update_match_status(local_id)
 
@@ -305,6 +312,7 @@ func _ensure_actor(player_id: String, local: bool, seat: int,
 		actor.queue_free()
 		return
 	_actors[player_id] = actor
+	_actor_seats[player_id] = seat
 	if _bridge.is_host_authority() and is_instance_valid(_active_map) \
 			and is_instance_valid(_map_session_network) and _map_spawns.has(seat):
 		_map_session_network.set_player_room(player_id, String(_map_spawns[seat].room_id))
@@ -344,22 +352,89 @@ func _set_embedded_world_active(active: bool) -> void:
 		var collision := area.get_node_or_null("CollisionShape2D") as CollisionShape2D
 		if collision != null: collision.set_deferred("disabled", not active)
 
+func _on_map_selected(map_id: String, sha256: String) -> void:
+	if not is_instance_valid(_session) or not _session.is_host() \
+			or not is_instance_valid(_map_room): return
+	if map_id.is_empty():
+		if not _map_room.clear_host_map():
+			_on_map_error("比赛开始后不能更换地图")
+			_map_panel.set_room_state(_map_room.get_state(),
+				_session.multiplayer.get_unique_id())
+		return
+	var selected: Dictionary = _map_room.select_host_map(map_id, sha256)
+	if not selected.get("ok", false):
+		_on_map_error(String(selected.get("error", "无法更换地图")))
+		_map_panel.set_room_state(_map_room.get_state(),
+			_session.multiplayer.get_unique_id())
+		return
+	_lobby.set_status("地图已更换，等待所有玩家重新加载并准备")
+
+func _remove_imported_map() -> void:
+	if is_instance_valid(_active_map):
+		remove_child(_active_map)
+		_active_map.queue_free()
+	_active_map = null
+	_map_spawns.clear()
+	_mounted_map_revision = 0
+	_mounted_map_sha = ""
+
+func _restore_original_map() -> void:
+	if not is_instance_valid(_active_map): return
+	_remove_imported_map()
+	if is_instance_valid(_map_session_network): _map_session_network.reset_map()
+	_set_embedded_world_active(true)
+	if is_instance_valid(_bridge) and not _bridge.is_host_authority():
+		_bridge.replace_world(self, 0)
+	_reposition_waiting_actors()
+
+func _reposition_waiting_actors() -> void:
+	if not is_instance_valid(_bridge) \
+			or String(_bridge.get_match_state().get("phase", "waiting")) != "waiting":
+		return
+	var host := _bridge.is_host_authority()
+	var local_id := String(_session.get_local_identity().get("player_id", ""))
+	for player_id in _actors:
+		if not host and player_id != local_id: continue
+		var actor: CharacterBody2D = _actors[player_id] as CharacterBody2D
+		if not is_instance_valid(actor): continue
+		var seat := int(_actor_seats.get(player_id, 0))
+		if seat < 1: continue
+		var position := Vector2(first_spawn_position.x + float((seat - 1) % 16) \
+			* spawn_spacing, first_spawn_position.y)
+		if _map_spawns.has(seat):
+			position = _map_spawns[seat].position
+			if host and is_instance_valid(_map_session_network):
+				_map_session_network.set_player_room(player_id,
+					String(_map_spawns[seat].room_id))
+		actor.global_position = position
+		actor.velocity = Vector2.ZERO
+		if actor.get("spawn_position") != null: actor.set("spawn_position", position)
+
 func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> void:
 	var loaded: Dictionary = MapLoader.load_map(map_id, sha256)
 	if not loaded.get("ok", false):
 		_on_map_error(String(loaded.get("error", "地图校验失败")))
 		return
-	if is_instance_valid(_active_map): _active_map.queue_free()
+	_remove_imported_map()
 	_active_map = loaded.map
+	_mounted_map_revision = revision
+	_mounted_map_sha = sha256
 	_active_map.name = "ImportedMap"
 	add_child(_active_map)
 	_map_spawns = loaded.spawns
 	_set_embedded_world_active(false)
+	for node in _active_map.find_children("*", "Area2D", true, false):
+		if node.is_in_group("network_star") and node.has_method("set_network_controlled"):
+			node.set_network_controlled(true)
+			node.apply_network_star({})
+		elif node.is_in_group("table") and node.has_method("set_network_controlled"):
+			node.set_network_controlled(true)
 	if is_instance_valid(_bridge) and not _bridge.is_host_authority():
 		_bridge.replace_world(_active_map, 0)
 	if not _map_session_network.configure(_session, _bridge, _active_map, _resolve_actor):
 		_on_map_error("地图路线组件初始化失败")
 		return
+	_reposition_waiting_actors()
 	if not _map_room.confirm_map_loaded(revision, sha256):
 		_on_map_error("地图加载回执与房主版本不一致")
 		return
@@ -369,6 +444,12 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 
 func _on_map_room_state_changed(snapshot: Dictionary) -> void:
 	_map_state_seen = true
+	if String(snapshot.get("map_id", "")).is_empty():
+		_restore_original_map()
+	elif is_instance_valid(_active_map) and (
+			_mounted_map_revision != int(snapshot.get("map_revision", 0)) \
+			or _mounted_map_sha != String(snapshot.get("sha256", ""))):
+		_restore_original_map()
 	if is_instance_valid(_map_panel) and is_instance_valid(_session):
 		_map_panel.set_room_state(snapshot, _session.multiplayer.get_unique_id())
 	_try_spawn_pending_identity()

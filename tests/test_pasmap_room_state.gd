@@ -42,10 +42,22 @@ func _run() -> void:
 	if second_revision <= first_revision or host.can_start(): failures += 1
 	if host.peer_loaded(2, first_revision, hash): failures += 1
 	if host.peer_ready(2, first_revision, true): failures += 1
+	if not host.clear_map(): failures += 1
+	var cleared: Dictionary = host.get_snapshot()
+	if String(cleared.map_id) != "" or String(cleared.sha256) != "" \
+			or int(cleared.map_revision) <= second_revision or host.can_start():
+		failures += 1
+	if host.peer_loaded(2, second_revision, hash): failures += 1
+	if not client.apply_snapshot(cleared): failures += 1
+	if String(client.get_snapshot().map_id) != "": failures += 1
+	if not host.select_map("demo_map", hash).get("ok", false): failures += 1
+	var third_revision := int(host.get_snapshot().map_revision)
+	if third_revision <= int(cleared.map_revision): failures += 1
 	for peer_id in range(1, 17):
-		if not host.peer_loaded(peer_id, second_revision, hash): failures += 1
-		if not host.peer_ready(peer_id, second_revision, true): failures += 1
+		if not host.peer_loaded(peer_id, third_revision, hash): failures += 1
+		if not host.peer_ready(peer_id, third_revision, true): failures += 1
 	if not host.start(): failures += 1
+	if host.clear_map(): failures += 1
 	if host.select_map("demo_map", hash).get("ok", false): failures += 1
 	if not host.peer_joined(17) or host.is_peer_loaded(17): failures += 1
 	if String(host.get_snapshot().phase) != RoomState.RUNNING: failures += 1

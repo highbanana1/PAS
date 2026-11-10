@@ -33,6 +33,11 @@ func configure(session: NetworkSession, bridge: MatchNetworkBridge,
 		_pending_snapshot.clear()
 	return true
 
+func reset_map() -> void:
+	_map = null
+	_logic = null
+	_pending_snapshot.clear()
+
 func is_configured() -> bool:
 	return _logic != null and _map != null
 

@@ -44,7 +44,7 @@ func get_state() -> Dictionary:
 
 func select_host_map(map_id: String, sha256: String) -> Dictionary:
 	if _session == null or not _session.is_host() or _state == null \
-			or String(_state.get_snapshot().phase) == State.RUNNING:
+			or String(_state.get_snapshot().phase) not in [State.LOBBY, State.LOADING]:
 		return {"ok": false, "error": "Only the waiting host can select a map."}
 	var selected: Dictionary = _transfer.set_host_map(map_id, sha256)
 	if not selected.get("ok", false): return selected
@@ -54,6 +54,15 @@ func select_host_map(map_id: String, sha256: String) -> Dictionary:
 	_request_load()
 	_publish()
 	return result
+
+func clear_host_map() -> bool:
+	if _session == null or not _session.is_host() or _state == null \
+			or not _state.clear_map():
+		return false
+	_transfer.clear_host_map()
+	_load_requested_revision = -1
+	_publish()
+	return true
 
 ## Host and client both call this only after MapLoader succeeded and the map
 ## was mounted. Clients cannot claim another map hash or an old revision.
@@ -113,6 +122,10 @@ func _rpc_state(snapshot: Dictionary) -> void:
 		return
 	if _state.apply_snapshot(snapshot):
 		state_changed.emit(_state.get_snapshot())
+		if String(snapshot.get("map_id", "")).is_empty():
+			_transfer.decline_offer()
+			if _prompt != null: _prompt.hide()
+			return
 		_request_load()
 		var pending_offer := _transfer.get_pending_offer()
 		if not pending_offer.is_empty(): _on_offer_received(pending_offer)

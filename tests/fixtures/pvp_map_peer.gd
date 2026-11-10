@@ -7,6 +7,7 @@ var _result_path := ""
 var _done := false
 var _success := false
 var _travel: Dictionary = {}
+var _saw_original_after_switch := false
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -45,8 +46,26 @@ func _host(ready_path: String) -> void:
 	_write_json(ready_path, {"port": _pvp._session.get_port(),
 		"sha256": _pvp._map_room.get_state().sha256})
 	var deadline := Time.get_ticks_msec() + 25000
+	var switched := false
 	while Time.get_ticks_msec() < deadline and not _done:
 		if _pvp._map_room.can_start() and _pvp._actors.size() == 2:
+			if not switched:
+				_pvp._map_panel.map_selected.emit("", "")
+				if is_instance_valid(_pvp._active_map) or _pvp._map_room.can_start():
+					_write_result({"ok": false, "error": "original map switch failed"})
+					break
+				await create_timer(0.15).timeout
+				var entry: Dictionary = _pvp._map_panel._entries[1]
+				_pvp._map_panel.map_selected.emit(String(entry.map_id), String(entry.sha256))
+				if not is_instance_valid(_pvp._active_map):
+					_write_result({"ok": false, "error": "reselected map not mounted"})
+					break
+				for node in _pvp._active_map.find_children("*", "Marker2D", true, false):
+					if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+						node.destination_room_ids = PackedStringArray(["room_02"])
+				_pvp._map_room.set_local_ready(true)
+				switched = true
+				continue
 			_pvp._on_start_pressed()
 			var match_state: Dictionary = _pvp._bridge.get_match_state()
 			var player_id := String(_pvp._session.get_local_identity().player_id)
@@ -69,7 +88,8 @@ func _host(ready_path: String) -> void:
 			var travel_deadline := Time.get_ticks_msec() + 10000
 			while _travel.is_empty() and Time.get_ticks_msec() < travel_deadline:
 				await create_timer(0.05).timeout
-			_write_result({"ok": String(match_state.get("phase", "")) == "running" \
+			_write_result({"ok": switched and int(_pvp._map_room.get_state().map_revision) == 3 \
+				and String(match_state.get("phase", "")) == "running" \
 					and not _travel.is_empty(), "map_id": String(_pvp._active_map.map_id),
 				"players": _pvp._actors.size(), "phase": match_state.get("phase", ""),
 				"map_revision": _pvp._map_room.get_state().map_revision,
@@ -83,18 +103,24 @@ func _host(ready_path: String) -> void:
 func _client() -> void:
 	_pvp._lobby.set_address("127.0.0.1")
 	await _pvp._join_with_identity({})
+	_pvp._map_room.state_changed.connect(func(snapshot: Dictionary) -> void:
+		if int(snapshot.get("map_revision", 0)) > 0 \
+				and String(snapshot.get("map_id", "")).is_empty():
+			_saw_original_after_switch = true)
 	_pvp._map_session_network.player_travelled.connect(func(player_id: String,
 			room_id: String, position: Vector2) -> void:
 		_travel = {"player_id": player_id, "room_id": room_id,
 			"position": position})
-	var ready_sent := false
+	var ready_revision := 0
 	var door_requested := false
 	var deadline := Time.get_ticks_msec() + 25000
 	while Time.get_ticks_msec() < deadline and not _done:
-		if is_instance_valid(_pvp._active_map) and not ready_sent:
-			ready_sent = _pvp._map_room.set_local_ready(true)
+		var map_revision := int(_pvp._map_room.get_state().get("map_revision", 0))
+		if is_instance_valid(_pvp._active_map) and map_revision > ready_revision:
+			if _pvp._map_room.set_local_ready(true): ready_revision = map_revision
 		var state: Dictionary = _pvp._bridge.get_match_state()
-		if ready_sent and _pvp._bridge.has_baseline() \
+		if ready_revision == 3 and _saw_original_after_switch \
+				and _pvp._bridge.has_baseline() \
 				and String(state.get("phase", "")) == "running" \
 				and int(_pvp._map_session_network.get_snapshot().get("revision", 0)) >= 2 \
 				and _pvp._active_map.get_node("Room01/BridgeReveal").visible:
@@ -114,6 +140,8 @@ func _client() -> void:
 				continue
 			_write_result({"ok": true, "map_id": String(_pvp._active_map.map_id),
 				"sha256": _pvp._map_room.get_state().sha256,
+				"map_revision": map_revision,
+				"saw_original": _saw_original_after_switch,
 				"actors": _pvp._actors.size(), "baseline": true,
 				"phase": state.phase,
 				"route_revision": _pvp._map_session_network.get_snapshot().revision,

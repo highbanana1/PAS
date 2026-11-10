@@ -59,6 +59,14 @@ func set_host_map(map_id: String, sha256: String) -> Dictionary:
 		advertise_to_peer(peer_id)
 	return {"ok": true, "offer": _host_offer.duplicate(true)}
 
+func clear_host_map() -> bool:
+	if _session == null or not _session.is_host() or not _session.is_active():
+		return false
+	_host_offer.clear()
+	_host_data.clear()
+	_uploads.clear()
+	return true
+
 func advertise_to_peer(peer_id: int) -> bool:
 	if _session == null or not _session.is_host() or _host_offer.is_empty() \
 			or _session.get_identity_for_peer(peer_id).is_empty():

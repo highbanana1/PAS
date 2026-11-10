@@ -15,6 +15,10 @@ var _result_path := ""
 var _done := false
 var _success := false
 var _loaded := false
+var _mounted_map: Node2D
+var _loaded_count := 0
+var _saw_blank := false
+var _old_ack_rejected := false
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -39,6 +43,7 @@ func _run() -> void:
 	_room.name = "MapRoomNetwork"
 	root.add_child(_room)
 	_room.map_load_requested.connect(_on_map_load_requested)
+	_room.state_changed.connect(_on_room_changed)
 	_room.map_error.connect(func(message: String) -> void:
 		_write_result({"ok": false, "error": message}))
 	if String(args.get("role", "")) == "host":
@@ -62,12 +67,28 @@ func _host(ready_path: String) -> void:
 	_room.set_local_ready(true)
 	_write_json(ready_path, {"port": _session.get_port(), "sha256": entry.sha256})
 	var deadline := Time.get_ticks_msec() + 15000
+	var switched := false
 	while not _done and Time.get_ticks_msec() < deadline:
 		var state: Dictionary = _room.get_state()
 		if _room.can_start() and state.peers.size() == 2:
+			if not switched:
+				var old_revision := int(state.map_revision)
+				if not _room.clear_host_map():
+					_write_result({"ok": false, "error": "clear map failed"})
+					break
+				_old_ack_rejected = not _room._state.peer_loaded(2,
+					old_revision, String(entry.sha256)) and not _room.can_start()
+				await create_timer(0.15).timeout
+				if not _room.select_host_map("demo_map", String(entry.sha256)).get("ok", false):
+					_write_result({"ok": false, "error": "map reselect failed"})
+					break
+				_room.set_local_ready(true)
+				switched = true
+				continue
 			_write_result({"ok": true, "phase": state.phase,
 				"map_revision": state.map_revision, "peers": state.peers,
-				"loaded": _loaded})
+				"loaded": _loaded, "loaded_count": _loaded_count,
+				"saw_blank": _saw_blank, "old_ack_rejected": _old_ack_rejected})
 			break
 		await create_timer(0.05).timeout
 	if not _done: _write_result({"ok": false, "error": "host readiness timeout"})
@@ -82,11 +103,13 @@ func _client(port: int) -> void:
 	var deadline := Time.get_ticks_msec() + 15000
 	while not _done and Time.get_ticks_msec() < deadline:
 		var state: Dictionary = _room.get_state()
-		if _loaded and state.peers.size() == 2 \
+		if _loaded and _saw_blank and int(state.map_revision) >= 3 \
+				and state.peers.size() == 2 \
 				and bool(state.peers.get(_session.multiplayer.get_unique_id(), {}).get("ready", false)):
 			_write_result({"ok": true, "map_id": state.map_id,
 				"sha256": state.sha256, "loaded": _loaded,
-				"map_revision": state.map_revision})
+				"map_revision": state.map_revision,
+				"loaded_count": _loaded_count, "saw_blank": _saw_blank})
 			break
 		await create_timer(0.05).timeout
 	if not _done: _write_result({"ok": false, "error": "client readiness timeout"})
@@ -97,10 +120,25 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 	if not built.get("ok", false):
 		_write_result({"ok": false, "error": String(built.get("error", "map load failed"))})
 		return
-	root.add_child(built.map)
+	if is_instance_valid(_mounted_map):
+		root.remove_child(_mounted_map)
+		_mounted_map.queue_free()
+	_mounted_map = built.map
+	root.add_child(_mounted_map)
 	_loaded = true
+	_loaded_count += 1
 	if not _room.confirm_map_loaded(revision, sha256) or not _room.set_local_ready(true):
 		_write_result({"ok": false, "error": "map load acknowledgement failed"})
+
+func _on_room_changed(snapshot: Dictionary) -> void:
+	if int(snapshot.get("map_revision", 0)) <= 0 \
+			or not String(snapshot.get("map_id", "")).is_empty(): return
+	_saw_blank = true
+	_loaded = false
+	if is_instance_valid(_mounted_map):
+		root.remove_child(_mounted_map)
+		_mounted_map.queue_free()
+		_mounted_map = null
 
 func _write_result(data: Dictionary) -> void:
 	if _done: return

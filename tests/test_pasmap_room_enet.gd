@@ -40,6 +40,12 @@ func _run() -> void:
 		and String(client.get("map_id", "")) == "demo_map" \
 		and String(host.get("phase", "")) == "LOBBY" \
 		and int(host.get("map_revision", 0)) == int(client.get("map_revision", -1)) \
+		and int(host.get("map_revision", 0)) == 3 \
+		and int(host.get("loaded_count", 0)) == 2 \
+		and int(client.get("loaded_count", 0)) == 2 \
+		and bool(host.get("saw_blank", false)) \
+		and bool(client.get("saw_blank", false)) \
+		and bool(host.get("old_ack_rejected", false)) \
 		and peers.size() == 2
 	_finish(ok, "host=" + JSON.stringify(host) + " client=" + JSON.stringify(client), folder)
 

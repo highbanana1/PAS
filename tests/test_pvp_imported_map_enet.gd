@@ -39,6 +39,9 @@ func _run() -> void:
 		and String(client.get("sha256", "")) == hash \
 		and int(host.get("players", 0)) == 2 \
 		and int(client.get("actors", 0)) == 2 \
+		and int(host.get("map_revision", 0)) == 3 \
+		and int(client.get("map_revision", 0)) == 3 \
+		and bool(client.get("saw_original", false)) \
 		and bool(client.get("baseline", false)) \
 		and String(host.get("travel_room", "")) == "room_02" \
 		and String(host.get("travel_room", "")) == String(client.get("travel_room", ""))

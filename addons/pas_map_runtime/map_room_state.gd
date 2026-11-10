@@ -31,7 +31,7 @@ func configure(is_host: bool, local_peer_id: int = 1) -> void:
 		_peers[local_peer_id] = {"loaded": false, "ready": false}
 
 func select_map(map_id: String, sha256: String) -> Dictionary:
-	if not _host or _phase == RUNNING:
+	if not _host or _phase not in [LOBBY, LOADING]:
 		return {"ok": false, "error": "Map selection is host-only and lobby-only."}
 	var entry: Dictionary = Catalog.resolve(map_id, sha256)
 	if not entry.get("ok", false): return entry
@@ -46,6 +46,18 @@ func select_map(map_id: String, sha256: String) -> Dictionary:
 	for peer_id in _peers:
 		_peers[peer_id] = {"loaded": false, "ready": false}
 	return {"ok": true, "map_revision": _map_revision, "room_revision": _room_revision}
+
+func clear_map() -> bool:
+	if not _host or _phase not in [LOBBY, LOADING]: return false
+	_map_id = ""
+	_sha256 = ""
+	_version = 0
+	_map_revision += 1
+	_room_revision += 1
+	_phase = LOBBY
+	for peer_id in _peers:
+		_peers[peer_id] = {"loaded": false, "ready": false}
+	return true
 
 func peer_joined(peer_id: int) -> bool:
 	if not _host or peer_id < 1 or _peers.has(peer_id): return false
@@ -123,7 +135,8 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	var sha256 := String(snapshot.get("sha256", ""))
 	if revision <= _room_revision or map_revision < _map_revision or \
 			map_revision < 0 or not phase in [LOBBY, LOADING, RUNNING, ENDED] \
-			or (map_revision > 0 and (map_id.is_empty() or sha256.length() != 64)) \
+			or (map_id.is_empty() and (not sha256.is_empty() or phase != LOBBY)) \
+			or (not map_id.is_empty() and sha256.length() != 64) \
 			or not snapshot.get("peers", null) is Dictionary:
 		return false
 	_phase = phase

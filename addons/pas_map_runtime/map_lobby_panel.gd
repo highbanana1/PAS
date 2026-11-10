@@ -5,6 +5,7 @@ extends CanvasLayer
 ## package before creating the room; every player confirms readiness after
 ## the exact package has loaded.
 signal ready_requested(ready: bool)
+signal map_selected(map_id: String, sha256: String)
 
 const Catalog = preload("res://addons/pas_map_runtime/map_catalog.gd")
 
@@ -14,6 +15,9 @@ var _ready_button: Button
 var _refresh_button: Button
 var _entries: Array[Dictionary] = []
 var _local_ready := false
+var _connected := false
+var _host := false
+var _phase := "LOBBY"
 
 func _ready() -> void:
 	layer = 11
@@ -31,6 +35,10 @@ func _ready() -> void:
 	title.text = "地图与准备"
 	list.add_child(title)
 	_choice = OptionButton.new()
+	_choice.item_selected.connect(func(_index: int) -> void:
+		if _connected and _host and _phase in ["LOBBY", "LOADING"]:
+			var selection := get_selection()
+			map_selected.emit(String(selection.map_id), String(selection.sha256)))
 	list.add_child(_choice)
 	_refresh_button = Button.new()
 	_refresh_button.text = "刷新已导入地图"
@@ -49,6 +57,7 @@ func _ready() -> void:
 
 func refresh_maps() -> void:
 	if _choice == null: return
+	var previous := get_selection()
 	_entries.clear()
 	_choice.clear()
 	_entries.append({"map_id": "", "sha256": ""})
@@ -56,22 +65,43 @@ func refresh_maps() -> void:
 	for entry in Catalog.list_maps():
 		_entries.append(entry)
 		_choice.add_item("%s · v%d" % [entry.map_id, int(entry.version)])
+	for index in _entries.size():
+		if _entries[index].map_id == previous.map_id \
+				and _entries[index].sha256 == previous.sha256:
+			_choice.select(index)
+			break
 
 func get_selection() -> Dictionary:
 	if _choice == null or _choice.selected < 0 or _choice.selected >= _entries.size():
 		return {"map_id": "", "sha256": ""}
 	return _entries[_choice.selected].duplicate(true)
 
-func set_connected(connected: bool) -> void:
-	_choice.disabled = connected
-	_refresh_button.disabled = connected
+func select_map(map_id: String, sha256: String) -> bool:
+	if _choice == null: return false
+	for index in _entries.size():
+		if String(_entries[index].map_id) == map_id \
+				and String(_entries[index].sha256) == sha256:
+			_choice.select(index)
+			return true
+	return false
+
+func set_connected(connected: bool, is_host: bool = false) -> void:
+	_connected = connected
+	_host = is_host
+	_phase = "LOBBY"
+	_choice.disabled = connected and not is_host
+	_refresh_button.disabled = connected and not is_host
 	if not connected:
 		_status.text = "建房前选择地图"
 		_ready_button.visible = false
 
 func set_room_state(snapshot: Dictionary, local_peer_id: int) -> void:
 	if _status == null: return
+	_phase = String(snapshot.get("phase", "LOBBY"))
+	_choice.disabled = _connected and (not _host or _phase not in ["LOBBY", "LOADING"])
+	_refresh_button.disabled = _choice.disabled
 	var map_id := String(snapshot.get("map_id", ""))
+	select_map(map_id, String(snapshot.get("sha256", "")))
 	if map_id.is_empty():
 		_status.text = "原始地图 · 房主等待开始"
 		_ready_button.visible = false

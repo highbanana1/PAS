@@ -27,6 +27,28 @@ func _run() -> void:
 		failures += 1
 	if not pvp._map_room.set_local_ready(true): failures += 1
 	if not pvp._map_room.can_start(): failures += 1
+	var first_revision := int(state.map_revision)
+	var old_map: Node2D = pvp._active_map
+	pvp._map_panel._choice.select(0)
+	pvp._map_panel.map_selected.emit("", "")
+	state = pvp._map_room.get_state()
+	if is_instance_valid(pvp._active_map) or not pvp.get_node("TileMapLayer").collision_enabled \
+			or old_map.is_inside_tree() or int(state.map_revision) <= first_revision \
+			or pvp._map_room.can_start():
+		failures += 1
+	if not pvp._bridge.get_extraction_state().get("points", {}).is_empty():
+		failures += 1
+	pvp._map_panel._choice.select(1)
+	pvp._map_panel.map_selected.emit(String(selected.map_id), String(selected.sha256))
+	state = pvp._map_room.get_state()
+	if not is_instance_valid(pvp._active_map) \
+			or pvp.get_node("TileMapLayer").collision_enabled \
+			or int(state.map_revision) <= first_revision + 1 \
+			or pvp._map_room.can_start() \
+			or pvp._map_room._state.peer_ready(1, first_revision, true):
+		failures += 1
+	if not pvp._map_room.set_local_ready(true) or not pvp._map_room.can_start():
+		failures += 1
 	for node in pvp._active_map.find_children("*", "Marker2D", true, false):
 		if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
 			node.destination_room_ids = PackedStringArray(["room_02"])
