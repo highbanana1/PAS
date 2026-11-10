@@ -12,6 +12,7 @@ const MapLoader = preload("res://addons/pas_map_runtime/map_loader.gd")
 const MapTransferScript = preload("res://addons/pas_map_runtime/map_transfer.gd")
 const MapRoomScript = preload("res://addons/pas_map_runtime/map_room_network.gd")
 const MapPanelScript = preload("res://addons/pas_map_runtime/map_lobby_panel.gd")
+const MapSessionNetworkScript = preload("res://addons/pas_map_runtime/map_session_network.gd")
 
 @export_range(1, 65535, 1) var listen_port: int = 24577
 @export_range(1, 16, 1) var max_players: int = 16
@@ -28,6 +29,7 @@ var _spectator_camera: SpectatorController
 var _map_panel
 var _map_transfer: PASMapTransfer
 var _map_room: Node
+var _map_session_network: Node
 var _active_map: Node2D
 var _map_spawns: Dictionary = {}
 var _pending_identity: Dictionary = {}
@@ -58,6 +60,9 @@ func _process(_delta: float) -> void:
 	if not is_instance_valid(_bridge) or not is_instance_valid(_session): return
 	var local_id := String(_session.get_local_identity().get("player_id", ""))
 	_update_match_status(local_id)
+	if is_instance_valid(_active_map) and is_instance_valid(_map_session_network) \
+			and _bridge.is_host_authority():
+		_map_session_network.poll_star_events()
 	_spectator_camera.update_view(local_id, _actors, _bridge)
 
 ## 从桥读取权威比赛阶段，覆盖等待界面之外的状态文本。
@@ -87,6 +92,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB:
 		if is_instance_valid(_spectator_camera) and _spectator_camera.enabled and is_instance_valid(_session):
 			_spectator_camera.cycle_target(String(_session.get_local_identity().get("player_id", "")), _actors, _bridge)
+			get_viewport().set_input_as_handled()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F \
+			and is_instance_valid(_active_map) and is_instance_valid(_map_session_network) \
+			and is_instance_valid(_session):
+		var local_id := String(_session.get_local_identity().get("player_id", ""))
+		var actor: Node2D = _actors.get(local_id) as Node2D
+		if is_instance_valid(actor) and _map_session_network.request_nearby_door(
+				local_id, actor.global_position):
 			get_viewport().set_input_as_handled()
 
 ## 创建简易房间面板和按钮；当前界面在脚本中动态生成。
@@ -118,6 +131,9 @@ func _make_network() -> void:
 	_map_room.map_load_requested.connect(_on_map_load_requested)
 	_map_room.state_changed.connect(_on_map_room_state_changed)
 	_map_room.map_error.connect(_on_map_error)
+	_map_session_network = MapSessionNetworkScript.new()
+	_map_session_network.name = "MapSessionNetwork"
+	add_child(_map_session_network)
 	_session.identity_assigned.connect(_on_identity_assigned)
 	_session.join_failed.connect(_on_join_failed)
 	_session.player_joined.connect(_on_host_player_joined)
@@ -132,10 +148,12 @@ func _release_network() -> void:
 	if is_instance_valid(_bridge): _bridge.queue_free()
 	if is_instance_valid(_map_room): _map_room.queue_free()
 	if is_instance_valid(_map_transfer): _map_transfer.queue_free()
+	if is_instance_valid(_map_session_network): _map_session_network.queue_free()
 	if is_instance_valid(_session): _session.queue_free()
 	_bridge = null
 	_map_room = null
 	_map_transfer = null
+	_map_session_network = null
 	_session = null
 	if is_instance_valid(_active_map): _active_map.queue_free()
 	_active_map = null
@@ -222,7 +240,10 @@ func _on_start_pressed() -> void:
 	var quota := mini(ceili(float(opening_count) / 4.0), 4)
 	_bridge.bind_world(_get_world_root(), quota)
 	if _bridge.start_match():
-		if is_instance_valid(_active_map): _map_room.mark_started()
+		if is_instance_valid(_active_map):
+			_map_room.mark_started()
+			if not _map_session_network.start_match():
+				_on_map_error("地图路线初始化失败")
 		_lobby.mark_match_started()
 		_lobby.set_status("对局开始 · %d 人，%d 颗星星" % [opening_count, quota])
 	else:
@@ -284,6 +305,9 @@ func _ensure_actor(player_id: String, local: bool, seat: int,
 		actor.queue_free()
 		return
 	_actors[player_id] = actor
+	if _bridge.is_host_authority() and is_instance_valid(_active_map) \
+			and is_instance_valid(_map_session_network) and _map_spawns.has(seat):
+		_map_session_network.set_player_room(player_id, String(_map_spawns[seat].room_id))
 	if local:
 		if camera != null: camera.make_current()
 		$UILayer.bind_actor(actor)
@@ -333,6 +357,9 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 	_set_embedded_world_active(false)
 	if is_instance_valid(_bridge) and not _bridge.is_host_authority():
 		_bridge.replace_world(_active_map, 0)
+	if not _map_session_network.configure(_session, _bridge, _active_map, _resolve_actor):
+		_on_map_error("地图路线组件初始化失败")
+		return
 	if not _map_room.confirm_map_loaded(revision, sha256):
 		_on_map_error("地图加载回执与房主版本不一致")
 		return
@@ -345,6 +372,12 @@ func _on_map_room_state_changed(snapshot: Dictionary) -> void:
 	if is_instance_valid(_map_panel) and is_instance_valid(_session):
 		_map_panel.set_room_state(snapshot, _session.multiplayer.get_unique_id())
 	_try_spawn_pending_identity()
+	if is_instance_valid(_bridge) and _bridge.is_host_authority() \
+			and is_instance_valid(_map_session_network) \
+			and int(_map_session_network.get_snapshot().get("revision", 0)) > 0:
+		for peer_id in snapshot.get("peers", {}):
+			if int(peer_id) > 1 and bool(snapshot.peers[peer_id].loaded):
+				_map_session_network.send_current_state(int(peer_id))
 
 func _try_spawn_pending_identity() -> void:
 	if _pending_identity.is_empty() or not _map_state_seen: return
@@ -364,3 +397,6 @@ func _on_map_ready_requested(ready: bool) -> void:
 func _on_map_error(message: String) -> void:
 	_lobby.set_status("地图错误：" + message)
 	if is_instance_valid(_map_panel): _map_panel.set_error(message)
+
+func _resolve_actor(player_id: String) -> Node2D:
+	return _actors.get(player_id) as Node2D

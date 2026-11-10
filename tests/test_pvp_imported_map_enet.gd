@@ -39,7 +39,9 @@ func _run() -> void:
 		and String(client.get("sha256", "")) == hash \
 		and int(host.get("players", 0)) == 2 \
 		and int(client.get("actors", 0)) == 2 \
-		and bool(client.get("baseline", false))
+		and bool(client.get("baseline", false)) \
+		and String(host.get("travel_room", "")) == "room_02" \
+		and String(host.get("travel_room", "")) == String(client.get("travel_room", ""))
 	_finish(ok, "host=" + JSON.stringify(host) + " client=" + JSON.stringify(client), folder)
 
 func _wait_json(path: String, timeout_ms: int) -> Dictionary:

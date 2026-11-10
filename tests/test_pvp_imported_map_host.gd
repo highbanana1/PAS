@@ -27,10 +27,42 @@ func _run() -> void:
 		failures += 1
 	if not pvp._map_room.set_local_ready(true): failures += 1
 	if not pvp._map_room.can_start(): failures += 1
+	for node in pvp._active_map.find_children("*", "Marker2D", true, false):
+		if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+			node.destination_room_ids = PackedStringArray(["room_02"])
 	pvp._on_start_pressed()
 	if String(pvp._map_room.get_state().get("phase", "")) != "RUNNING":
 		failures += 1
 	if String(pvp._bridge.get_match_state().get("phase", "")) != "running":
 		failures += 1
+	var routes: Dictionary = pvp._map_session_network.get_snapshot()
+	if int(routes.get("revision", 0)) != 1 or routes.get("routes", {}).size() != 2:
+		failures += 1
+	var player_id := String(pvp._session.get_local_identity().player_id)
+	var actor: CharacterBody2D = pvp._actors[player_id]
+	var star: Dictionary = pvp._bridge.get_authority().get_extraction_state().stars.star_01
+	actor.global_position = star.position
+	var accepted: bool = pvp._bridge.get_authority().submit_command(
+		StringName(player_id), {"type": "star_pickup", "star_id": "star_01",
+		"expected_revision": star.revision})
+	pvp._map_session_network.poll_star_events()
+	if not accepted \
+			or int(pvp._map_session_network.get_snapshot().get("revision", 0)) != 2 \
+			or not pvp._active_map.get_node("Room01/BridgeReveal").visible:
+		failures += 1
+	var door: Marker2D
+	for node in pvp._active_map.find_children("*", "Marker2D", true, false):
+		if node.has_method("get_door_id"):
+			door = node
+			break
+	if door == null:
+		failures += 1
+	else:
+		actor.global_position = door.global_position
+		if not pvp._map_session_network.request_nearby_door(player_id, actor.global_position) \
+				or actor.global_position.distance_to(door.global_position) < 40.0 \
+				or actor.global_position.x < 500.0 \
+				or pvp._bridge.get_authority().get_snapshot(StringName(player_id)).position != actor.global_position:
+			failures += 1
 	print("PVP_IMPORTED_MAP_HOST_RESULT: ", failures, " failures")
 	quit(0 if failures == 0 else 1)

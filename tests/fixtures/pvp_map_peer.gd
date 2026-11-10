@@ -6,6 +6,7 @@ var _pvp: Node2D
 var _result_path := ""
 var _done := false
 var _success := false
+var _travel: Dictionary = {}
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -33,7 +34,14 @@ func _host(ready_path: String) -> void:
 	if not is_instance_valid(_pvp._active_map):
 		_write_result({"ok": false, "error": "host map mount failed"})
 		return
+	for node in _pvp._active_map.find_children("*", "Marker2D", true, false):
+		if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+			node.destination_room_ids = PackedStringArray(["room_02"])
 	_pvp._map_room.set_local_ready(true)
+	_pvp._map_session_network.player_travelled.connect(func(player_id: String,
+			room_id: String, position: Vector2) -> void:
+		_travel = {"player_id": player_id, "room_id": room_id,
+			"position": position})
 	_write_json(ready_path, {"port": _pvp._session.get_port(),
 		"sha256": _pvp._map_room.get_state().sha256})
 	var deadline := Time.get_ticks_msec() + 25000
@@ -41,10 +49,32 @@ func _host(ready_path: String) -> void:
 		if _pvp._map_room.can_start() and _pvp._actors.size() == 2:
 			_pvp._on_start_pressed()
 			var match_state: Dictionary = _pvp._bridge.get_match_state()
-			_write_result({"ok": String(match_state.get("phase", "")) == "running",
-				"map_id": String(_pvp._active_map.map_id),
+			var player_id := String(_pvp._session.get_local_identity().player_id)
+			var star: Dictionary = _pvp._bridge.get_authority().get_extraction_state().stars.star_01
+			_pvp._actors[player_id].global_position = star.position
+			var picked: bool = _pvp._bridge.get_authority().submit_command(
+				StringName(player_id), {"type": "star_pickup", "star_id": "star_01",
+				"expected_revision": star.revision})
+			_pvp._map_session_network.poll_star_events()
+			var door: Marker2D
+			for node in _pvp._active_map.find_children("*", "Marker2D", true, false):
+				if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+					door = node
+					break
+			if door == null or not picked:
+				_write_result({"ok": false, "error": "cannot prepare door request"})
+				break
+			for id in _pvp._actors:
+				if id != player_id: _pvp._actors[id].global_position = door.global_position
+			var travel_deadline := Time.get_ticks_msec() + 10000
+			while _travel.is_empty() and Time.get_ticks_msec() < travel_deadline:
+				await create_timer(0.05).timeout
+			_write_result({"ok": String(match_state.get("phase", "")) == "running" \
+					and not _travel.is_empty(), "map_id": String(_pvp._active_map.map_id),
 				"players": _pvp._actors.size(), "phase": match_state.get("phase", ""),
-				"map_revision": _pvp._map_room.get_state().map_revision})
+				"map_revision": _pvp._map_room.get_state().map_revision,
+				"route_revision": _pvp._map_session_network.get_snapshot().revision,
+				"travel_room": _travel.get("room_id", "")})
 			break
 		await create_timer(0.05).timeout
 	if not _done: _write_result({"ok": false, "error": "host start timeout"})
@@ -53,18 +83,41 @@ func _host(ready_path: String) -> void:
 func _client() -> void:
 	_pvp._lobby.set_address("127.0.0.1")
 	await _pvp._join_with_identity({})
+	_pvp._map_session_network.player_travelled.connect(func(player_id: String,
+			room_id: String, position: Vector2) -> void:
+		_travel = {"player_id": player_id, "room_id": room_id,
+			"position": position})
 	var ready_sent := false
+	var door_requested := false
 	var deadline := Time.get_ticks_msec() + 25000
 	while Time.get_ticks_msec() < deadline and not _done:
 		if is_instance_valid(_pvp._active_map) and not ready_sent:
 			ready_sent = _pvp._map_room.set_local_ready(true)
 		var state: Dictionary = _pvp._bridge.get_match_state()
 		if ready_sent and _pvp._bridge.has_baseline() \
-				and String(state.get("phase", "")) == "running":
+				and String(state.get("phase", "")) == "running" \
+				and int(_pvp._map_session_network.get_snapshot().get("revision", 0)) >= 2 \
+				and _pvp._active_map.get_node("Room01/BridgeReveal").visible:
+			if not door_requested:
+				var door: Marker2D
+				for node in _pvp._active_map.find_children("*", "Marker2D", true, false):
+					if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+						door = node
+						break
+				if door != null:
+					var id := String(_pvp._session.get_local_identity().player_id)
+					_pvp._actors[id].global_position = door.global_position
+					door_requested = _pvp._map_session_network.request_nearby_door(
+						id, door.global_position)
+			if not door_requested or _travel.is_empty():
+				await create_timer(0.05).timeout
+				continue
 			_write_result({"ok": true, "map_id": String(_pvp._active_map.map_id),
 				"sha256": _pvp._map_room.get_state().sha256,
 				"actors": _pvp._actors.size(), "baseline": true,
-				"phase": state.phase})
+				"phase": state.phase,
+				"route_revision": _pvp._map_session_network.get_snapshot().revision,
+				"travel_room": _travel.room_id})
 			break
 		await create_timer(0.05).timeout
 	if not _done:
