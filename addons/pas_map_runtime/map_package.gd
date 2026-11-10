@@ -12,6 +12,7 @@ const Trap = preload("res://addons/pas_map_runtime/scripts/map_trap.gd")
 const Platform = preload("res://addons/pas_map_runtime/scripts/moving_platform.gd")
 const Spawn = preload("res://addons/pas_map_runtime/scripts/player_spawn.gd")
 const Extraction = preload("res://addons/pas_map_runtime/scripts/extraction_point.gd")
+const Hook = preload("res://addons/pas_map_runtime/scripts/map_event_hook.gd")
 const RuntimeStar = preload("res://scene/script/winning_point.gd")
 const RuntimeTable: PackedScene = preload("res://scene/wtable.tscn")
 const StarTexture: Texture2D = preload("res://asset/pic/Star.png")
@@ -35,7 +36,7 @@ static func export_scene(map_root: Node, path: String) -> Dictionary:
 			"variant_id": rule.variant_id, "minimum_stars": rule.minimum_stars,
 			"chance": rule.chance})
 	for room in map_root.get_rooms():
-		var encoded := _encode_room(room)
+		var encoded := _encode_room(room, data.script_files)
 		if encoded.has("error"):
 			return {"ok": false, "errors": PackedStringArray([encoded.error])}
 		data.rooms.append(encoded)
@@ -111,6 +112,7 @@ static func validate_data(data: Variant) -> PackedStringArray:
 	for room in rooms:
 		if room is Dictionary:
 			errors.append_array(_validate_content(room, seen_rooms, 0))
+	if not errors.is_empty(): return errors
 	if errors.is_empty():
 		var cell_count := 0
 		for room in rooms: cell_count += _count_cells(room)
@@ -118,8 +120,19 @@ static func validate_data(data: Variant) -> PackedStringArray:
 	var scripts = data.get("script_files", null)
 	if not scripts is Array or scripts.size() > 128:
 		errors.append("Invalid script list.")
-	elif not scripts.is_empty():
-		errors.append("Custom scripts are not supported in map packages yet.")
+	else:
+		var script_ids := {}
+		for record in scripts:
+			if not record is Dictionary or not _safe_id(String(record.get("id", ""))) \
+					or not record.get("source") is String \
+					or String(record.source).to_utf8_buffer().size() > 65536 \
+					or not String(record.source).strip_edges().begins_with("extends PASMapEventHook"):
+				errors.append("Invalid custom script.")
+				continue
+			if script_ids.has(record.id): errors.append("Duplicate script ID: " + String(record.id))
+			script_ids[record.id] = true
+		for room in rooms:
+			if room is Dictionary: _validate_hook_refs(room, script_ids, errors)
 	if errors.is_empty():
 		var seats := {}
 		var point_ids := {}
@@ -133,6 +146,14 @@ static func validate_data(data: Variant) -> PackedStringArray:
 		if counts.points < 1:
 			errors.append("Map needs at least one extraction point.")
 	return errors
+
+static func _validate_hook_refs(content: Dictionary, script_ids: Dictionary,
+		errors: PackedStringArray) -> void:
+	for hook in content.get("hooks", []):
+		if hook is Dictionary and not script_ids.has(String(hook.get("script_id", ""))):
+			errors.append("Hook refers to a missing script: " + String(hook.get("script_id", "")))
+	for variant in content.get("variants", []):
+		if variant is Dictionary: _validate_hook_refs(variant, script_ids, errors)
 
 static func _collect_network_entities(content: Dictionary, seats: Dictionary,
 		point_ids: Dictionary, counts: Dictionary, errors: PackedStringArray) -> void:
@@ -164,7 +185,15 @@ static func _validate_content(content: Dictionary, room_ids: Dictionary, depth: 
 		var objects = content.get(key, null)
 		if not objects is Array or objects.size() > 256:
 			errors.append("Invalid or oversized list: " + key)
+	var hooks = content.get("hooks", [])
+	if not hooks is Array or hooks.size() > 128:
+		errors.append("Invalid hook list.")
 	if not errors.is_empty(): return errors
+	for hook in hooks:
+		if not hook is Dictionary or not _safe_id(String(hook.get("script_id", ""))) \
+				or not String(hook.get("trigger", "")) in ["match_start", "star_pickup", "room_enter"] \
+				or not hook.get("host") is bool or not hook.get("client") is bool:
+			errors.append("Invalid event hook.")
 	if depth == 0 and content.safe_points.is_empty():
 		errors.append("Room has no safe point.")
 	for point in content.safe_points:
@@ -289,6 +318,8 @@ static func instantiate_data(data: Dictionary) -> Dictionary:
 		rule.chance = clampf(float(rule_data.get("chance", 1)), 0, 1)
 		authored_rules.append(rule)
 	map.event_rules = authored_rules
+	var sources := {}
+	for record in data.script_files: sources[String(record.id)] = String(record.source)
 	for room_data in data.rooms:
 		var room := Node2D.new()
 		room.name = String(room_data.id).to_pascal_case()
@@ -297,7 +328,7 @@ static func instantiate_data(data: Dictionary) -> Dictionary:
 		room.position = _from_vec(room_data.get("position", [0, 0]))
 		map.add_child(room)
 		room.owner = map
-		var result := _decode_content(room, room_data, map)
+		var result := _decode_content(room, room_data, map, sources)
 		if not result.is_empty():
 			map.free()
 			return {"ok": false, "errors": PackedStringArray([result])}
@@ -307,15 +338,15 @@ static func instantiate_data(data: Dictionary) -> Dictionary:
 		return {"ok": false, "errors": map_errors}
 	return {"ok": true, "map": map}
 
-static func _encode_room(room: Node) -> Dictionary:
+static func _encode_room(room: Node, scripts: Array) -> Dictionary:
 	var data := {"id": String(room.get_room_id()), "position": _vec(room.position),
 		"layers": [], "safe_points": [], "spawns": [], "extraction_points": [], "doors": [], "stars": [],
-		"traps": [], "platforms": [], "variants": []}
-	var error := _encode_content(room, data)
+		"traps": [], "platforms": [], "variants": [], "hooks": []}
+	var error := _encode_content(room, data, scripts)
 	if not error.is_empty(): return {"error": error}
 	return data
 
-static func _encode_content(parent: Node, data: Dictionary) -> String:
+static func _encode_content(parent: Node, data: Dictionary, scripts: Array) -> String:
 	for node in parent.get_children():
 		if node is TileMapLayer:
 			var layer := _encode_layer(node)
@@ -325,8 +356,8 @@ static func _encode_content(parent: Node, data: Dictionary) -> String:
 			var variant := {"id": node.variant_id, "name": node.name, "position": _vec(node.position),
 				"starts_active": node.starts_active, "layers": [], "safe_points": [],
 				"spawns": [], "extraction_points": [],
-				"doors": [], "stars": [], "traps": [], "platforms": [], "variants": []}
-			var error := _encode_content(node, variant)
+				"doors": [], "stars": [], "traps": [], "platforms": [], "variants": [], "hooks": []}
+			var error := _encode_content(node, variant, scripts)
 			if not error.is_empty(): return error
 			data.variants.append(variant)
 		elif node.is_in_group("safe_point") and node is Marker2D:
@@ -350,7 +381,10 @@ static func _encode_content(parent: Node, data: Dictionary) -> String:
 				"end_offset": _vec(node.end_offset), "speed": node.speed,
 				"pause_seconds": node.pause_seconds})
 		elif node is PASMapEventHook:
-			return "Custom map scripts require an explicit trusted-script export step: " + node.name
+			data.hooks.append({"name": node.name, "script_id": node.script_id,
+				"trigger": node.trigger, "host": node.run_on_host,
+				"client": node.run_on_client})
+			scripts.append({"id": node.script_id, "source": node.script_source})
 		else:
 			return "Unsupported map node: " + String(node.get_path())
 	return ""
@@ -395,7 +429,8 @@ static func _encode_layer(layer: TileMapLayer) -> Dictionary:
 		data.sources.append(source_data)
 	return data
 
-static func _decode_content(parent: Node, data: Dictionary, map: Node) -> String:
+static func _decode_content(parent: Node, data: Dictionary, map: Node,
+		sources: Dictionary) -> String:
 	for layer_data in data.get("layers", []):
 		var decoded := _decode_layer(layer_data)
 		if decoded.has("error"): return String(decoded.error)
@@ -486,6 +521,17 @@ static func _decode_content(parent: Node, data: Dictionary, map: Node) -> String
 		parent.add_child(platform)
 		platform.owner = map
 		_add_shape(platform, Vector2(48, 12), Color(0.5, 0.67, 0.82), map)
+	for hook_data in data.get("hooks", []):
+		var hook := Node.new()
+		hook.name = String(hook_data.get("name", "EventHook"))
+		hook.set_script(Hook)
+		hook.script_id = String(hook_data.script_id)
+		hook.script_source = String(sources[hook.script_id])
+		hook.trigger = String(hook_data.trigger)
+		hook.run_on_host = bool(hook_data.host)
+		hook.run_on_client = bool(hook_data.client)
+		parent.add_child(hook)
+		hook.owner = map
 	for variant_data in data.get("variants", []):
 		var variant := Node2D.new()
 		variant.name = String(variant_data.get("name", String(variant_data.id).to_pascal_case()))
@@ -495,7 +541,7 @@ static func _decode_content(parent: Node, data: Dictionary, map: Node) -> String
 		variant.starts_active = bool(variant_data.starts_active)
 		parent.add_child(variant)
 		variant.owner = map
-		var error := _decode_content(variant, variant_data, map)
+		var error := _decode_content(variant, variant_data, map, sources)
 		if not error.is_empty(): return error
 	return ""
 

@@ -14,6 +14,11 @@ var _player_rooms := {}
 var _picked_stars := {}
 var _stars_picked_count: int = 0
 var _revision: int = 0
+var _scripts_enabled := false
+var _last_event := ""
+
+func set_scripts_enabled(enabled: bool) -> void:
+	_scripts_enabled = enabled
 
 func configure(map_root: Node2D, seed: int, is_authority: bool) -> bool:
 	if map_root == null or not map_root.has_method("get_rooms"): return false
@@ -28,6 +33,7 @@ func configure(map_root: Node2D, seed: int, is_authority: bool) -> bool:
 	_picked_stars.clear()
 	_stars_picked_count = 0
 	_revision = 0
+	_last_event = ""
 	for room in _map.get_rooms():
 		var room_id := String(room.get_room_id())
 		if room_id.is_empty() or _rooms.has(room_id): return false
@@ -45,8 +51,10 @@ func configure(map_root: Node2D, seed: int, is_authority: bool) -> bool:
 
 func start_match() -> bool:
 	if not _authority or _map == null or _revision != 0: return false
+	if _scripts_enabled and not _map.activate_custom_scripts(): return false
 	_map.apply_event("match_start", 0, _rng, _reroll_routes, true)
 	_revision = 1
+	_last_event = "match_start"
 	return true
 
 func star_picked(star_id: String) -> bool:
@@ -56,6 +64,7 @@ func star_picked(star_id: String) -> bool:
 	_stars_picked_count = _picked_stars.size()
 	_map.apply_event("star_pickup", _stars_picked_count, _rng, _reroll_routes, true)
 	_revision += 1
+	_last_event = "star_pickup"
 	return true
 
 func set_player_room(player_id: String, room_id: String) -> bool:
@@ -77,6 +86,7 @@ func try_enter_door(player_id: String, door_id: String, actor_position: Vector2)
 	for point in room.find_children("*", "Marker2D", true, false):
 		if point.is_in_group("safe_point"):
 			_player_rooms[player_id] = destination
+			_map.dispatch_room_enter(player_id, destination, true)
 			return {"ok": true, "room_id": destination, "position": point.global_position,
 				"revision": _revision}
 	return {"ok": false, "error": "Destination has no safe point."}
@@ -87,7 +97,8 @@ func get_snapshot() -> Dictionary:
 		variants[variant_id] = bool(_variants[variant_id].visible)
 	return {"map_id": String(_map.map_id) if _map != null else "",
 		"revision": _revision, "routes": _routes.duplicate(true),
-		"variants": variants, "stars_picked": _stars_picked_count}
+		"variants": variants, "stars_picked": _stars_picked_count,
+		"event_name": _last_event}
 
 func apply_snapshot(snapshot: Dictionary) -> bool:
 	if _authority or _map == null or String(snapshot.get("map_id", "")) != String(_map.map_id):
@@ -96,6 +107,7 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	var stars_picked := int(snapshot.get("stars_picked", -1))
 	var routes = snapshot.get("routes", null)
 	var variants = snapshot.get("variants", null)
+	var event_name := String(snapshot.get("event_name", ""))
 	if revision <= _revision or stars_picked < 0 or stars_picked > 256 or \
 		not routes is Dictionary or not variants is Dictionary:
 		return false
@@ -104,11 +116,18 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 		if not routes.has(door_id) or not _rooms.has(String(routes[door_id])): return false
 	for variant_id in _variants:
 		if not variants.has(variant_id) or not variants[variant_id] is bool: return false
+	if not event_name in ["", "match_start", "star_pickup"]: return false
+	if _scripts_enabled and _revision == 0 and not _map.activate_custom_scripts(): return false
+	var previous_revision := _revision
 	_routes = routes.duplicate(true)
 	for variant_id in _variants:
 		_variants[variant_id].set_active(variants[variant_id])
 	_revision = revision
 	_stars_picked_count = stars_picked
+	_last_event = event_name
+	if _scripts_enabled and ((previous_revision == 0 and revision == 1)
+			or previous_revision > 0):
+		_map.dispatch_client_event(event_name, stars_picked)
 	return true
 
 func _reroll_routes() -> void:

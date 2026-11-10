@@ -6,6 +6,7 @@ extends CanvasLayer
 ## the exact package has loaded.
 signal ready_requested(ready: bool)
 signal map_selected(map_id: String, sha256: String)
+signal scripts_option_changed(enabled: bool)
 
 const Catalog = preload("res://addons/pas_map_runtime/map_catalog.gd")
 
@@ -13,6 +14,7 @@ var _choice: OptionButton
 var _status: Label
 var _ready_button: Button
 var _refresh_button: Button
+var _scripts_option: CheckBox
 var _entries: Array[Dictionary] = []
 var _local_ready := false
 var _connected := false
@@ -44,6 +46,11 @@ func _ready() -> void:
 	_refresh_button.text = "刷新已导入地图"
 	_refresh_button.pressed.connect(refresh_maps)
 	list.add_child(_refresh_button)
+	_scripts_option = CheckBox.new()
+	_scripts_option.text = "运行此地图的自定义脚本"
+	_scripts_option.tooltip_text = "脚本可访问本机文件和网络。只对信任的地图开启；房主和客户端各自选择。"
+	_scripts_option.toggled.connect(func(enabled: bool) -> void: scripts_option_changed.emit(enabled))
+	list.add_child(_scripts_option)
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.text = "建房前选择地图"
@@ -76,6 +83,9 @@ func get_selection() -> Dictionary:
 		return {"map_id": "", "sha256": ""}
 	return _entries[_choice.selected].duplicate(true)
 
+func allow_custom_scripts() -> bool:
+	return _scripts_option != null and _scripts_option.button_pressed
+
 func select_map(map_id: String, sha256: String) -> bool:
 	if _choice == null: return false
 	for index in _entries.size():
@@ -98,6 +108,7 @@ func set_connected(connected: bool, is_host: bool = false) -> void:
 func set_room_state(snapshot: Dictionary, local_peer_id: int) -> void:
 	if _status == null: return
 	_phase = String(snapshot.get("phase", "LOBBY"))
+	_scripts_option.disabled = _phase not in ["LOBBY", "LOADING"]
 	_choice.disabled = _connected and (not _host or _phase not in ["LOBBY", "LOADING"])
 	_refresh_button.disabled = _choice.disabled
 	var map_id := String(snapshot.get("map_id", ""))

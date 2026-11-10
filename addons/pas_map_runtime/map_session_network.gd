@@ -22,6 +22,11 @@ var _platforms: Dictionary = {}
 var _last_platform_sent_tick := -PLATFORM_UPDATE_TICKS
 var _last_platform_received_tick := -1
 var _platform_update_count := 0
+var _scripts_enabled := false
+
+func set_scripts_enabled(enabled: bool) -> void:
+	_scripts_enabled = enabled
+	if _logic != null: _logic.set_scripts_enabled(enabled)
 
 func configure(session: NetworkSession, bridge: MatchNetworkBridge,
 		map_root: Node2D, actor_resolver: Callable = Callable()) -> bool:
@@ -31,6 +36,7 @@ func configure(session: NetworkSession, bridge: MatchNetworkBridge,
 	_map = map_root
 	_actor_resolver = actor_resolver
 	_logic = Logic.new()
+	_logic.set_scripts_enabled(_scripts_enabled)
 	_platforms.clear()
 	for node in map_root.find_children("*", "AnimatableBody2D", true, false):
 		if node is PASMovingPlatform:
@@ -174,10 +180,11 @@ func _rpc_door(door_id: String) -> void:
 func _rpc_travelled(player_id: String, room_id: String, position: Vector2) -> void:
 	if _session == null or _session.is_host() or multiplayer.get_remote_sender_id() != SERVER_ID:
 		return
-	if player_id != String(_session.get_local_identity().get("player_id", "")) \
-			or not position.is_finite():
-		return
-	player_travelled.emit(player_id, room_id, position)
+	if not position.is_finite(): return
+	if _scripts_enabled and _logic != null and _map.activate_custom_scripts():
+		_map.dispatch_room_enter(player_id, room_id, false)
+	if player_id == String(_session.get_local_identity().get("player_id", "")):
+		player_travelled.emit(player_id, room_id, position)
 
 func _try_enter(player_id: String, door_id: String) -> bool:
 	if _logic == null or not _actor_resolver.is_valid() \
@@ -194,9 +201,7 @@ func _try_enter(player_id: String, door_id: String) -> bool:
 	if actor is CharacterBody2D: (actor as CharacterBody2D).velocity = Vector2.ZERO
 	if actor.get("spawn_position") != null: actor.set("spawn_position", result.position)
 	player_travelled.emit(player_id, String(result.room_id), result.position)
-	var peer_id: int = _session.get_peer_id_for_player(StringName(player_id))
-	if peer_id > SERVER_ID:
-		_rpc_travelled.rpc_id(peer_id, player_id, String(result.room_id), result.position)
+	_rpc_travelled.rpc(player_id, String(result.room_id), result.position)
 	return true
 
 func _apply_snapshot(snapshot: Dictionary) -> void:

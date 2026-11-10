@@ -60,6 +60,9 @@ func _ready() -> void:
 	add_child(_map_panel)
 	_map_panel.ready_requested.connect(_on_map_ready_requested)
 	_map_panel.map_selected.connect(_on_map_selected)
+	_map_panel.scripts_option_changed.connect(func(enabled: bool) -> void:
+		if is_instance_valid(_map_session_network):
+			_map_session_network.set_scripts_enabled(enabled))
 
 ## 逐帧更新比赛结果文本与观战镜头；只让已撤离的本地玩家进入观战。
 func _process(_delta: float) -> void:
@@ -249,6 +252,10 @@ func _on_start_pressed() -> void:
 	if not is_instance_valid(_bridge) or not _bridge.is_host_authority(): return
 	if is_instance_valid(_active_map) and not _map_room.can_start():
 		_lobby.set_status("等待所有玩家加载地图并准备")
+		return
+	if is_instance_valid(_active_map) and _map_panel.allow_custom_scripts() \
+			and not _active_map.activate_custom_scripts():
+		_lobby.set_status("地图脚本编译失败")
 		return
 	var opening_count: int = _bridge.get_authority().get_player_ids().size()
 	var quota := mini(ceili(float(opening_count) / 4.0), 4)
@@ -444,6 +451,7 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 			node.enabled = false
 	if is_instance_valid(_bridge) and not _bridge.is_host_authority():
 		_bridge.replace_world(_active_map, 0)
+	_map_session_network.set_scripts_enabled(_map_panel.allow_custom_scripts())
 	if not _map_session_network.configure(_session, _bridge, _active_map, _resolve_actor):
 		_on_map_error("地图路线组件初始化失败")
 		return

@@ -132,7 +132,8 @@ func _rpc_offer(offer: Dictionary) -> void:
 	var version := int(offer.get("version", 0))
 	if map_id.is_empty() or map_id.length() > 64 or sha.length() != 64 \
 			or not sha.is_valid_hex_number() or bytes < 1 or bytes > Package.MAX_BYTES \
-			or version < 1 or int(offer.get("script_files", 0)) != 0:
+			or version < 1 or int(offer.get("script_files", 0)) < 0 \
+			or int(offer.get("script_files", 0)) > 128:
 		return
 	_discard_pending()
 	_client_offer = {"map_id": map_id, "sha256": sha.to_lower(),

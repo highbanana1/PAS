@@ -34,7 +34,7 @@ func prepare(source_path: String, expected_sha256: String,
 		return {"ok": false, "error": "地图校验值与房主公告不一致。"}
 	_pending_path = source_path
 	_pending_hash = expected_sha256
-	dialog_text = "来源：%s\n地图：%s · 版本 %d\n房间：%d · 大小：%d 字节\nSHA-256：%s\n脚本文件：%d\n\n确认后才会安装；取消不会安装。" % [
+	dialog_text = "来源：%s\n地图：%s · 版本 %d\n房间：%d · 大小：%d 字节\nSHA-256：%s\n脚本文件：%d\n\n安装不运行脚本。若要运行，需在地图面板单独开启；脚本可访问本机文件和网络。" % [
 		source_label, inspected.map_id, inspected.version, inspected.rooms,
 		inspected.bytes, inspected.sha256, inspected.script_files.size()]
 	return {"ok": true, "map_id": inspected.map_id, "version": inspected.version,
@@ -51,14 +51,14 @@ func prepare_offer(offer: Dictionary, source_label: String = "房主") -> Dictio
 	var script_files := int(offer.get("script_files", 0))
 	if map_id.is_empty() or map_id.length() > 64 or sha256.length() != 64 \
 			or not sha256.is_valid_hex_number() or bytes < 1 or bytes > Package.MAX_BYTES \
-			or version < 1 or script_files != 0:
+			or version < 1 or script_files < 0 or script_files > 128:
 		return {"ok": false, "error": "地图公告无效。"}
 	_pending_offer = {"map_id": map_id, "sha256": sha256.to_lower(),
 		"bytes": bytes, "version": version}
 	title = "确认下载地图"
 	ok_button_text = "下载地图"
-	dialog_text = "来源：%s\n地图：%s · 版本 %d\n大小：%d 字节\nSHA-256：%s\n脚本文件：0\n\n确认后开始下载并验证地图。" % [
-		source_label, map_id, version, bytes, sha256]
+	dialog_text = "来源：%s\n地图：%s · 版本 %d\n大小：%d 字节\nSHA-256：%s\n脚本文件：%d\n\n下载不会运行脚本。运行脚本需单独开启，脚本可访问本机文件和网络。" % [
+		source_label, map_id, version, bytes, sha256, script_files]
 	return {"ok": true, "map_id": map_id, "sha256": sha256}
 
 func show_prepared() -> bool:

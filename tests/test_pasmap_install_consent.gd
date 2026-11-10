@@ -56,6 +56,12 @@ func _run() -> void:
 	if accepted.size() != 1 or String(accepted[0].get("sha256", "")) != expected:
 		push_error("Download offer was not accepted only after confirmation")
 		failures += 1
+	offer.script_files = 1
+	if not prompt.prepare_offer(offer).get("ok", false) \
+			or not prompt.dialog_text.contains("脚本文件：1") \
+			or not prompt.dialog_text.contains("单独开启"):
+		push_error("Script-bearing map offer did not show separate execution consent")
+		failures += 1
 	prompt.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(source_path))
 	if FileAccess.file_exists(installed_path):
