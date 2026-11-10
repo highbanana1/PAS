@@ -184,6 +184,14 @@ func bind_world(map: Node, star_limit: int = -1) -> void:
 					float(node.get("extraction_radius")))
 	_apply_world_extraction()
 
+## Replace presentation bindings after a client mounts the announced map.
+## Host callers may use this only before any match entities are registered.
+func replace_world(map: Node, star_limit: int = -1) -> void:
+	_world_star_nodes.clear()
+	_world_point_nodes.clear()
+	bind_world(map, star_limit)
+
+## 依据权威撤离状态更新场景中星星的可见位置和携带者。
 func _apply_world_extraction() -> void:
 	if _world_star_nodes.is_empty(): return
 	var stars: Dictionary = get_extraction_state().get("stars", {})

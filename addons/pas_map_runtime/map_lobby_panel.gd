@@ -1,0 +1,94 @@
+class_name PASMapLobbyPanel
+extends CanvasLayer
+
+## Small map selector beside the existing PvP lobby. The host chooses a
+## package before creating the room; every player confirms readiness after
+## the exact package has loaded.
+signal ready_requested(ready: bool)
+
+const Catalog = preload("res://addons/pas_map_runtime/map_catalog.gd")
+
+var _choice: OptionButton
+var _status: Label
+var _ready_button: Button
+var _refresh_button: Button
+var _entries: Array[Dictionary] = []
+var _local_ready := false
+
+func _ready() -> void:
+	layer = 11
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.offset_left = -250
+	panel.offset_right = -16
+	panel.offset_top = 16
+	panel.offset_bottom = 0
+	add_child(panel)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 5)
+	panel.add_child(list)
+	var title := Label.new()
+	title.text = "地图与准备"
+	list.add_child(title)
+	_choice = OptionButton.new()
+	list.add_child(_choice)
+	_refresh_button = Button.new()
+	_refresh_button.text = "刷新已导入地图"
+	_refresh_button.pressed.connect(refresh_maps)
+	list.add_child(_refresh_button)
+	_status = Label.new()
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.text = "建房前选择地图"
+	list.add_child(_status)
+	_ready_button = Button.new()
+	_ready_button.text = "准备"
+	_ready_button.visible = false
+	_ready_button.pressed.connect(func() -> void: ready_requested.emit(not _local_ready))
+	list.add_child(_ready_button)
+	refresh_maps()
+
+func refresh_maps() -> void:
+	if _choice == null: return
+	_entries.clear()
+	_choice.clear()
+	_entries.append({"map_id": "", "sha256": ""})
+	_choice.add_item("原始地图")
+	for entry in Catalog.list_maps():
+		_entries.append(entry)
+		_choice.add_item("%s · v%d" % [entry.map_id, int(entry.version)])
+
+func get_selection() -> Dictionary:
+	if _choice == null or _choice.selected < 0 or _choice.selected >= _entries.size():
+		return {"map_id": "", "sha256": ""}
+	return _entries[_choice.selected].duplicate(true)
+
+func set_connected(connected: bool) -> void:
+	_choice.disabled = connected
+	_refresh_button.disabled = connected
+	if not connected:
+		_status.text = "建房前选择地图"
+		_ready_button.visible = false
+
+func set_room_state(snapshot: Dictionary, local_peer_id: int) -> void:
+	if _status == null: return
+	var map_id := String(snapshot.get("map_id", ""))
+	if map_id.is_empty():
+		_status.text = "原始地图 · 房主等待开始"
+		_ready_button.visible = false
+		return
+	var peers: Dictionary = snapshot.get("peers", {})
+	var loaded := 0
+	var ready := 0
+	for state in peers.values():
+		if bool(state.get("loaded", false)): loaded += 1
+		if bool(state.get("ready", false)): ready += 1
+	_status.text = "%s · %d/%d 已加载 · %d/%d 已准备" % [
+		map_id, loaded, peers.size(), ready, peers.size()]
+	var own: Dictionary = peers.get(local_peer_id, {})
+	_local_ready = bool(own.get("ready", false))
+	_ready_button.visible = String(snapshot.get("phase", "")) in ["LOBBY", "LOADING"]
+	_ready_button.disabled = not bool(own.get("loaded", false))
+	_ready_button.text = "取消准备" if _local_ready else "准备"
+
+func set_error(message: String) -> void:
+	if _status != null: _status.text = message
