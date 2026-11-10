@@ -78,6 +78,7 @@ var _last_applied_batch: Dictionary = {}
 var _last_applied_tick: int = -1
 var _last_rejection: Dictionary = {}
 var _pending_baseline_peers: Dictionary = {}
+var _baseline_peer_gate: Callable = Callable()
 var _baseline_sent_count: int = 0
 var _last_baseline_sent: Dictionary = {}
 var _baseline_received_count: int = 0
@@ -829,6 +830,8 @@ func _flush_pending_baselines() -> void:
 		return
 	for peer_variant: Variant in _pending_baseline_peers.keys():
 		var peer_id := int(peer_variant)
+		if _baseline_peer_gate.is_valid() and not bool(_baseline_peer_gate.call(peer_id)):
+			continue
 		if session.send_baseline(peer_id, baseline) != OK:
 			continue
 		_pending_baseline_peers.erase(peer_id)
@@ -836,6 +839,13 @@ func _flush_pending_baselines() -> void:
 		_last_baseline_sent = baseline.duplicate(true)
 		baseline_sent.emit(peer_id, baseline.duplicate(true))
 
+## Optional lobby gate. A map-enabled room supplies a callable that returns
+## true only after that peer has loaded the exact announced package. Existing
+## matches keep the original immediate-baseline behavior.
+func set_baseline_peer_gate(gate: Callable) -> void:
+	_baseline_peer_gate = gate
+
+## 把玩家、战斗、物品、撤离和比赛状态组装成一个原子检查点。
 func _build_baseline() -> Dictionary:
 	if session == null or authority == null:
 		return {}
