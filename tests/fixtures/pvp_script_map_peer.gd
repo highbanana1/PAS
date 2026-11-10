@@ -35,6 +35,9 @@ func _host() -> void:
 		_write("host_result.json", {"ok": false, "error": "map did not mount"})
 		return
 	_pvp._map_room.set_local_ready(true)
+	for node in _pvp._active_map.find_children("*", "Marker2D", true, false):
+		if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+			node.destination_room_ids = PackedStringArray(["room_02"])
 	_write("ready.json", {"port": _pvp._session.get_port()})
 	var ready := await _wait_until(func() -> bool:
 		return _pvp._session.get_player_count() == 3 and _pvp._map_room.can_start(), 25000)
@@ -43,11 +46,24 @@ func _host() -> void:
 		return
 	_pvp._on_start_pressed()
 	var hook: Node = _pvp._active_map.get_node("Room01/CustomHook")
+	var match_start_ok: bool = hook.get_meta("executed", false)
+	var door: Marker2D
+	for node in _pvp._active_map.find_children("*", "Marker2D", true, false):
+		if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
+			door = node
+			break
+	var player_id := String(_pvp._session.get_local_identity().player_id)
+	var travelled := false
+	if door != null:
+		_pvp._actors[player_id].global_position = door.global_position
+		travelled = _pvp._map_session_network.request_nearby_door(player_id, door.global_position)
+	var entered: String = String(_pvp._active_map.get_node("Room01/EnterHook").get_meta("entered", ""))
 	_write("host_started.json", {"ok": hook.get_meta("executed", false) \
-		and String(hook.trigger) == "match_start",
+		and String(hook.trigger) == "match_start" and match_start_ok,
 		"phase": _pvp._bridge.get_match_state().phase,
 		"revision": _pvp._map_session_network.get_snapshot().get("revision", -1),
-		"event": _pvp._map_session_network.get_snapshot().get("event_name", "")})
+		"event": _pvp._map_session_network.get_snapshot().get("event_name", ""),
+		"travel": travelled and entered == "room_02"})
 	await _wait_until(func() -> bool:
 		return not _read("client_on.json").is_empty() \
 			and not _read("client_off.json").is_empty(), 15000)
@@ -70,7 +86,13 @@ func _client() -> void:
 		executed = bool(_pvp._active_map.get_node("Room01/CustomHook").get_meta(
 			"executed", false))
 	var hook: Node = _pvp._active_map.get_node("Room01/CustomHook") if is_instance_valid(_pvp._active_map) else null
+	await _wait_until(func() -> bool: return not _read("host_started.json").is_empty(), 5000)
+	await create_timer(0.3).timeout
+	var entered := ""
+	if is_instance_valid(_pvp._active_map):
+		entered = String(_pvp._active_map.get_node("Room01/EnterHook").get_meta("entered", ""))
 	_write(_role + ".json", {"ok": running, "executed": executed,
+		"entered": entered,
 		"trigger": String(hook.trigger) if hook != null else "",
 		"base_script": hook.get_script() == HookScript if hook != null else false,
 		"map_id": String(_pvp._active_map.map_id) if is_instance_valid(_pvp._active_map) else ""})

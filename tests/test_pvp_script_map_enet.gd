@@ -18,9 +18,13 @@ func _run() -> void:
 	var map_id := "script_map_test_%d" % OS.get_process_id()
 	data.map_id = map_id
 	data.script_files = [{"id": "test_hook", "source":
-		"extends PASMapEventHook\nfunc _on_map_event(_context: Dictionary) -> void:\n\tset_meta(\"executed\", true)\n"}]
+		"extends PASMapEventHook\nfunc _on_map_event(_context: Dictionary) -> void:\n\tset_meta(\"executed\", true)\n"},
+		{"id": "enter_hook", "source":
+		"extends PASMapEventHook\nfunc _on_map_event(context: Dictionary) -> void:\n\tset_meta(\"entered\", context.room_id)\n"}]
 	data.rooms[0].hooks = [{"name": "CustomHook", "script_id": "test_hook",
-		"trigger": "match_start", "host": true, "client": true}]
+		"trigger": "match_start", "host": true, "client": true},
+		{"name": "EnterHook", "script_id": "enter_hook",
+		"trigger": "room_enter", "host": true, "client": true}]
 	_source = _folder.path_join("test.pasmap")
 	var file := FileAccess.open(_source, FileAccess.WRITE)
 	file.store_string(JSON.stringify(data))
@@ -44,12 +48,15 @@ func _run() -> void:
 	var host: Dictionary = await _wait("host_result.json", 10000)
 	var ok := bool(started.get("ok", false)) and String(started.get("phase", "")) == "running" \
 		and String(started.get("event", "")) == "match_start" \
+		and bool(started.get("travel", false)) \
 		and bool(host.get("ok", false)) and int(host.get("players", 0)) == 3 \
 		and bool(on.get("ok", false)) and bool(on.get("executed", false)) \
+		and String(on.get("entered", "")) == "room_02" \
 		and String(on.get("trigger", "")) == "match_start" \
 		and not bool(on.get("base_script", true)) \
 		and String(on.get("map_id", "")) == map_id \
 		and bool(off.get("ok", false)) and not bool(off.get("executed", true)) \
+		and String(off.get("entered", "")) == "" \
 		and bool(off.get("base_script", false)) \
 		and String(off.get("map_id", "")) == map_id
 	_finish(ok, "host=" + JSON.stringify(host) + " on=" + JSON.stringify(on) \
