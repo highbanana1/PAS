@@ -1,0 +1,121 @@
+extends RefCounted
+class_name PASMapSession
+
+## Owns one match's door routing and structure state. Only the host calls
+## start_match, star_picked and try_enter_door. Clients apply snapshots.
+var _map: Node2D
+var _authority: bool = false
+var _rng := RandomNumberGenerator.new()
+var _rooms := {}
+var _doors := {}
+var _variants := {}
+var _routes := {}
+var _player_rooms := {}
+var _picked_stars := {}
+var _stars_picked_count: int = 0
+var _revision: int = 0
+
+func configure(map_root: Node2D, seed: int, is_authority: bool) -> bool:
+	if map_root == null or not map_root.has_method("get_rooms"): return false
+	_map = map_root
+	_authority = is_authority
+	_rng.seed = seed
+	_rooms.clear()
+	_doors.clear()
+	_variants.clear()
+	_routes.clear()
+	_player_rooms.clear()
+	_picked_stars.clear()
+	_stars_picked_count = 0
+	_revision = 0
+	for room in _map.get_rooms():
+		var room_id := String(room.get_room_id())
+		if room_id.is_empty() or _rooms.has(room_id): return false
+		_rooms[room_id] = room
+		for node in room.find_children("*", "Marker2D", true, false):
+			if not node.has_method("get_door_id"): continue
+			var door_id := String(node.get_door_id())
+			if door_id.is_empty() or _doors.has(door_id): return false
+			_doors[door_id] = {"node": node, "room_id": room_id}
+		for node in room.find_children("*", "Node2D", true, false):
+			if not node is PASMapVariant: continue
+			if node.variant_id.is_empty() or _variants.has(node.variant_id): return false
+			_variants[node.variant_id] = node
+	return not _rooms.is_empty()
+
+func start_match() -> bool:
+	if not _authority or _map == null or _revision != 0: return false
+	_map.apply_event("match_start", 0, _rng, _reroll_routes, true)
+	_revision = 1
+	return true
+
+func star_picked(star_id: String) -> bool:
+	if not _authority or _revision == 0 or star_id.is_empty() or _picked_stars.has(star_id):
+		return false
+	_picked_stars[star_id] = true
+	_stars_picked_count = _picked_stars.size()
+	_map.apply_event("star_pickup", _stars_picked_count, _rng, _reroll_routes, true)
+	_revision += 1
+	return true
+
+func set_player_room(player_id: String, room_id: String) -> bool:
+	if not _authority or player_id.is_empty() or not _rooms.has(room_id): return false
+	_player_rooms[player_id] = room_id
+	return true
+
+func try_enter_door(player_id: String, door_id: String, actor_position: Vector2) -> Dictionary:
+	if not _authority or not _player_rooms.has(player_id) or not _doors.has(door_id):
+		return {"ok": false, "error": "Unknown player or door."}
+	var entry: Dictionary = _doors[door_id]
+	var door: Marker2D = entry.node
+	if entry.room_id != _player_rooms[player_id] or not door.is_visible_in_tree() or \
+		actor_position.distance_to(door.global_position) > 40.0:
+		return {"ok": false, "error": "Player is not at this door."}
+	var destination := String(_routes.get(door_id, ""))
+	if not _rooms.has(destination): return {"ok": false, "error": "Door has no route."}
+	var room: Node = _rooms[destination]
+	for point in room.find_children("*", "Marker2D", true, false):
+		if point.is_in_group("safe_point"):
+			_player_rooms[player_id] = destination
+			return {"ok": true, "room_id": destination, "position": point.global_position,
+				"revision": _revision}
+	return {"ok": false, "error": "Destination has no safe point."}
+
+func get_snapshot() -> Dictionary:
+	var variants := {}
+	for variant_id in _variants:
+		variants[variant_id] = bool(_variants[variant_id].visible)
+	return {"map_id": String(_map.map_id) if _map != null else "",
+		"revision": _revision, "routes": _routes.duplicate(true),
+		"variants": variants, "stars_picked": _stars_picked_count}
+
+func apply_snapshot(snapshot: Dictionary) -> bool:
+	if _authority or _map == null or String(snapshot.get("map_id", "")) != String(_map.map_id):
+		return false
+	var revision := int(snapshot.get("revision", 0))
+	var stars_picked := int(snapshot.get("stars_picked", -1))
+	var routes = snapshot.get("routes", null)
+	var variants = snapshot.get("variants", null)
+	if revision <= _revision or stars_picked < 0 or stars_picked > 256 or \
+		not routes is Dictionary or not variants is Dictionary:
+		return false
+	if routes.size() != _doors.size() or variants.size() != _variants.size(): return false
+	for door_id in _doors:
+		if not routes.has(door_id) or not _rooms.has(String(routes[door_id])): return false
+	for variant_id in _variants:
+		if not variants.has(variant_id) or not variants[variant_id] is bool: return false
+	_routes = routes.duplicate(true)
+	for variant_id in _variants:
+		_variants[variant_id].set_active(variants[variant_id])
+	_revision = revision
+	_stars_picked_count = stars_picked
+	return true
+
+func _reroll_routes() -> void:
+	var ids: Array = _doors.keys()
+	ids.sort()
+	for door_id in ids:
+		var door: Node = _doors[door_id].node
+		var choices: PackedStringArray = door.destination_room_ids
+		if choices.is_empty(): continue
+		_routes[door_id] = choices[_rng.randi_range(0, choices.size() - 1)]
