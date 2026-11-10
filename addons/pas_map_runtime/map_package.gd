@@ -471,7 +471,7 @@ static func _decode_content(parent: Node, data: Dictionary, map: Node) -> String
 		trap.affect_players = bool(trap_data.players)
 		trap.affect_enemies = bool(trap_data.enemies)
 		trap.collision_layer = 0
-		trap.collision_mask = 1
+		trap.collision_mask = 11 # Editor avatar, PAS player and enemy layers.
 		parent.add_child(trap)
 		trap.owner = map
 		_add_shape(trap, Vector2(32, 16), Color(0.95, 0.2, 0.17), map)

@@ -1,5 +1,6 @@
 extends RefCounted
 class_name PASTileHazardSystem
+const HazardHit = preload("res://addons/pas_map_runtime/scripts/map_hazard_hit.gd")
 
 ## Read only authored TileSet custom data. Applying damage is a separate host
 ## decision, so drawing a tagged tile never lets a client author damage.
@@ -21,13 +22,13 @@ static func sample(layer: TileMapLayer, world_position: Vector2) -> Dictionary:
 		"bounce_velocity": Vector2(0, -280)}
 
 static func apply_to(body: Node2D, room: Node, is_host: bool) -> bool:
-	if not is_host or not body.has_method("receive_map_hazard"):
+	if not is_host:
 		return false
 	if not body.is_in_group("player") and not body.is_in_group("enemy"):
 		return false
 	for node in room.find_children("*", "TileMapLayer", true, false):
 		var hazard := sample(node, body.global_position + Vector2(0, 14))
 		if not hazard.is_empty():
-			body.receive_map_hazard(hazard.damage, hazard.bounce_velocity)
-			return true
+			return HazardHit.apply_to(body, int(hazard.damage),
+				hazard.bounce_velocity, node.global_position)
 	return false

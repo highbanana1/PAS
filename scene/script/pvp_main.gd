@@ -13,6 +13,7 @@ const MapTransferScript = preload("res://addons/pas_map_runtime/map_transfer.gd"
 const MapRoomScript = preload("res://addons/pas_map_runtime/map_room_network.gd")
 const MapPanelScript = preload("res://addons/pas_map_runtime/map_lobby_panel.gd")
 const MapSessionNetworkScript = preload("res://addons/pas_map_runtime/map_session_network.gd")
+const MapHazardScript = preload("res://addons/pas_map_runtime/map_hazard_authority.gd")
 
 @export_range(1, 65535, 1) var listen_port: int = 24577
 @export_range(1, 16, 1) var max_players: int = 16
@@ -31,6 +32,7 @@ var _map_panel
 var _map_transfer: PASMapTransfer
 var _map_room: Node
 var _map_session_network: Node
+var _map_hazards: Node
 var _active_map: Node2D
 var _map_spawns: Dictionary = {}
 var _mounted_map_revision := 0
@@ -138,6 +140,9 @@ func _make_network() -> void:
 	_map_session_network = MapSessionNetworkScript.new()
 	_map_session_network.name = "MapSessionNetwork"
 	add_child(_map_session_network)
+	_map_hazards = MapHazardScript.new()
+	_map_hazards.name = "MapHazardAuthority"
+	add_child(_map_hazards)
 	_session.identity_assigned.connect(_on_identity_assigned)
 	_session.join_failed.connect(_on_join_failed)
 	_session.player_joined.connect(_on_host_player_joined)
@@ -153,11 +158,13 @@ func _release_network() -> void:
 	if is_instance_valid(_map_room): _map_room.queue_free()
 	if is_instance_valid(_map_transfer): _map_transfer.queue_free()
 	if is_instance_valid(_map_session_network): _map_session_network.queue_free()
+	if is_instance_valid(_map_hazards): _map_hazards.queue_free()
 	if is_instance_valid(_session): _session.queue_free()
 	_bridge = null
 	_map_room = null
 	_map_transfer = null
 	_map_session_network = null
+	_map_hazards = null
 	_session = null
 	if is_instance_valid(_active_map): _active_map.queue_free()
 	_active_map = null
@@ -250,6 +257,8 @@ func _on_start_pressed() -> void:
 			_map_room.mark_started()
 			if not _map_session_network.start_match():
 				_on_map_error("地图路线初始化失败")
+			for trap in _active_map.find_children("*", "Area2D", true, false):
+				if trap is PASMapTrap: trap.enabled = true
 		_lobby.mark_match_started()
 		_lobby.set_status("对局开始 · %d 人，%d 颗星星" % [opening_count, quota])
 	else:
@@ -380,6 +389,7 @@ func _remove_imported_map() -> void:
 
 func _restore_original_map() -> void:
 	if not is_instance_valid(_active_map): return
+	if is_instance_valid(_map_hazards): _map_hazards.reset_map()
 	_remove_imported_map()
 	if is_instance_valid(_map_session_network): _map_session_network.reset_map()
 	_set_embedded_world_active(true)
@@ -429,11 +439,15 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 			node.apply_network_star({})
 		elif node.is_in_group("table") and node.has_method("set_network_controlled"):
 			node.set_network_controlled(true)
+		elif node is PASMapTrap:
+			node.enabled = false
 	if is_instance_valid(_bridge) and not _bridge.is_host_authority():
 		_bridge.replace_world(_active_map, 0)
 	if not _map_session_network.configure(_session, _bridge, _active_map, _resolve_actor):
 		_on_map_error("地图路线组件初始化失败")
 		return
+	if _bridge.is_host_authority():
+		_map_hazards.configure(_active_map, _bridge, _resolve_actor)
 	_reposition_waiting_actors()
 	if not _map_room.confirm_map_loaded(revision, sha256):
 		_on_map_error("地图加载回执与房主版本不一致")
