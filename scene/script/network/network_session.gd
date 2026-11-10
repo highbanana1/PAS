@@ -32,7 +32,8 @@ const DEFAULT_PORT: int = 0
 const BASELINE_CHANNEL: int = 0
 const COMMAND_CHANNEL: int = 1
 const SNAPSHOT_CHANNEL: int = 2
-const MAX_CHANNELS: int = 3
+const MAP_CHANNEL: int = 3
+const MAX_CHANNELS: int = 4
 const RECONNECT_WINDOW_MSEC: int = 30000
 const JOIN_HANDSHAKE_MSEC: int = 5000
 

@@ -39,6 +39,23 @@ func _run() -> void:
 	elif FileAccess.get_sha256(installed_path) != expected:
 		push_error("Installed map hash changed")
 		failures += 1
+	var accepted: Array[Dictionary] = []
+	prompt.download_accepted.connect(func(offer: Dictionary) -> void: accepted.append(offer))
+	var offer := {"map_id": map_id, "version": 1,
+		"bytes": FileAccess.get_file_as_bytes(source_path).size(),
+		"sha256": expected, "script_files": 0}
+	if not prompt.prepare_offer(offer).get("ok", false):
+		push_error("Valid pre-download offer was rejected")
+		failures += 1
+	prompt.canceled.emit()
+	if not accepted.is_empty():
+		push_error("Canceling download offer accepted it")
+		failures += 1
+	prompt.prepare_offer(offer)
+	prompt.confirmed.emit()
+	if accepted.size() != 1 or String(accepted[0].get("sha256", "")) != expected:
+		push_error("Download offer was not accepted only after confirmation")
+		failures += 1
 	prompt.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(source_path))
 	if FileAccess.file_exists(installed_path):
