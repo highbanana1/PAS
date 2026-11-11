@@ -1,3 +1,5 @@
+## 近战 ENet 集成：验证剑与格挡通过真实房主和客户端传输收敛。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 # Real two-process ENet test for Ticket 04. The host owns sword/guard/death/item
@@ -9,14 +11,17 @@ var failures: Array[String] = []
 var pids: Array[int] = []
 var folder: String
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 读取子进程写出的 JSON 结果，供跨进程断言使用。
 func read(name: String) -> Dictionary:
 	var path := folder.path_join(name)
 	if not FileAccess.file_exists(path):
@@ -24,6 +29,7 @@ func read(name: String) -> Dictionary:
 	var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return value if value is Dictionary else {}
 
+## 启动一个独立 Godot 进程扮演指定网络角色。
 func launch(role: String) -> void:
 	var pid := OS.create_process(OS.get_executable_path(), [
 		"--headless",
@@ -35,6 +41,7 @@ func launch(role: String) -> void:
 	pids.append(pid)
 	check(pid > 0, "Launch real ENet " + role)
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证剑与格挡通过真实房主和客户端传输收敛。
 func run() -> void:
 	folder = OS.get_temp_dir().path_join("pas-melee-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -57,7 +64,7 @@ func run() -> void:
 	check(not client.is_empty(), "Client produced a final observation")
 	if not host.is_empty():
 		check(bool(host.get("sword_hit", false)), "Real client sword command damaged the host exactly once")
-		check(int(host.get("host_health_after_sword", 0)) == 148, "Sword hit preserves the existing two damage")
+		check(int(host.get("host_health_after_sword", 0)) == 145, "Sword hit applies the configured five damage")
 		check(bool(host.get("block_raised", false)), "Client guard intent reached the host authority")
 		check(float(host.get("block_health", 0.0)) == 150.0, "Directional guard blocked the melee hit")
 		check(float(host.get("block_guard_value", 100.0)) < 85.0, "Successful block spent the twenty-point guard cost")
@@ -103,6 +110,7 @@ func run() -> void:
 	check(read("host_error.json").is_empty() and read("client_error.json").is_empty(), "No fixture timeout")
 	await finish()
 
+## 汇总两端日志和断言，并按最终失败数退出测试进程。
 func finish() -> void:
 	var exit_deadline := Time.get_ticks_msec() + 4000
 	while pids.any(func(pid: int) -> bool: return OS.is_process_running(pid)) \

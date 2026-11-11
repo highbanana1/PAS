@@ -18,6 +18,7 @@ const REJECT_NOT_ACTIVE: String = "not_active"
 
 var _match_epoch: int = 0
 var _last_tick: int = -1
+var _last_baseline_tick: int = -1
 var _states: Dictionary = {}
 var _applied_batches: int = 0
 var _last_player_count: int = 0
@@ -39,6 +40,7 @@ var _rejections: Dictionary = {
 func configure(match_epoch: int) -> void:
 	_match_epoch = match_epoch
 	_last_tick = -1
+	_last_baseline_tick = -1
 	_states.clear()
 	_applied_batches = 0
 	_last_player_count = 0
@@ -109,9 +111,9 @@ func apply_baseline(baseline: Dictionary) -> Dictionary:
 	if tick < 0:
 		return _reject(REJECT_INVALID_BATCH, tick)
 	if _baseline_applied:
-		if tick < _last_tick:
-			return _reject(REJECT_STALE_BASELINE, tick)
-		return _reject(REJECT_DUPLICATE_BASELINE, tick)
+		if tick == _last_baseline_tick:
+			return _reject(REJECT_DUPLICATE_BASELINE, tick)
+		return _reject(REJECT_STALE_BASELINE, tick)
 	var players_variant: Variant = baseline.get("players", null)
 	if not (players_variant is Dictionary):
 		return _reject(REJECT_INVALID_BATCH, tick)
@@ -120,6 +122,7 @@ func apply_baseline(baseline: Dictionary) -> Dictionary:
 		return _reject(REJECT_INVALID_BATCH, tick)
 	_states = states_variant
 	_last_tick = tick
+	_last_baseline_tick = tick
 	_last_player_count = _states.size()
 	_baseline_applied = true
 	_baseline_applied_count += 1

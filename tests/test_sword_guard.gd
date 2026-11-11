@@ -1,10 +1,14 @@
+## 学习注释：本 SceneTree 测试验证剑攻击与格挡交互；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 
 var failures: Array[String] = []
 
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(condition: bool, message: String) -> void:
 	if condition:
 		print("PASS: " + message)
@@ -12,14 +16,17 @@ func check(condition: bool, message: String) -> void:
 		failures.append(message)
 		push_error("FAIL: " + message)
 
+## 在指定位置创建敌人，测试剑的扇形命中范围。
 func enemy_at(game: Node, point: Vector2) -> Node2D:
 	var enemy = load("res://scene/enemy.tscn").instantiate()
 	enemy.scale = Vector2(0.045, 0.045)
 	enemy.position = point
 	game.add_child(enemy)
 	enemy.set_physics_process(false)
+	enemy.get_health_component().configure(10.0)
 	return enemy
 
+## 组织剑攻击与格挡交互的测试场景，最后根据失败数设置进程退出码。
 func _run() -> void:
 	var game: Node2D = load("res://scene/main.tscn").instantiate()
 	root.add_child(game)
@@ -61,8 +68,8 @@ func _run() -> void:
 	weapons.set_guarding(true, Vector2.RIGHT)
 	check(not weapons.is_guarding, "Player cannot guard in the middle of a swing")
 	await create_timer(0.25).timeout
-	check(front.health == 3, "A real sector collision deals one sword hit per target per swing")
-	check(rear.health == 5 and outside.health == 5 and distant.health == 5, "Sword ignores targets behind, outside sector, or beyond reach")
+	check(front.health == 5, "A real sector collision deals one sword hit per target per swing")
+	check(rear.health == 10 and outside.health == 10 and distant.health == 10, "Sword ignores targets behind, outside sector, or beyond reach")
 	front.free()
 	rear.free()
 	outside.free()
@@ -83,7 +90,7 @@ func _run() -> void:
 	await physics_frame
 	sword.start_swing(Vector2.RIGHT)
 	await create_timer(0.25).timeout
-	check(front.health == 5, "Sword cannot hit an enemy through a solid wall")
+	check(front.health == 10, "Sword cannot hit an enemy through a solid wall")
 	front.free()
 	wall.free()
 	await create_timer(0.2).timeout
@@ -101,7 +108,8 @@ func _run() -> void:
 	bullet.rotation = PI
 	root.add_child(bullet)
 	await create_timer(0.2).timeout
-	check(not is_instance_valid(bullet) and player.real_hp == hp_before - 20 and weapons.guard_value == 60, "Right-button guard stops a real incoming bullet")
+	check(not is_instance_valid(bullet) and player.real_hp == hp_before - 20 and weapons.guard_value > 73.0 and weapons.guard_value <= 76.0, "Right-button guard stops a real incoming bullet for four guard points plus held drain")
+	player.receive_attack(10, player.global_position + Vector2(60, 0))
 	player.receive_attack(10, player.global_position + Vector2(60, 0))
 	player.receive_attack(10, player.global_position + Vector2(60, 0))
 	player.receive_attack(10, player.global_position + Vector2(60, 0))
@@ -138,7 +146,9 @@ func _run() -> void:
 	quit(0 if failures.is_empty() else 1)
 
 # Death fixtures now deplete one cell per hit, including duplicate-death coverage.
+## 让测试角色进入死亡状态，以验证掉落或复活链路。
 func kill_actor(actor: Node) -> void:
 	for index in range(9):
+		actor.get_combat_receiver()._physics_process(actor.cell_break_invincibility_time)
 		actor.take_damage(actor.max_hp)
 		if actor.is_dead: return

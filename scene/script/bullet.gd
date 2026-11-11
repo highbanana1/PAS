@@ -1,3 +1,5 @@
+## 离线弹丸：推进速度和轻微重力，处理碰撞、消失与枪火方向高亮。
+
 extends Node2D
 const Context = preload("res://scene/script/combat/attack_context.gd")
 const Receiver = preload("res://scene/script/combat/combat_receiver.gd")
@@ -30,14 +32,17 @@ func _process(delta: float) -> void:
 	
 
 
+## 离线弹丸离开可见范围后释放节点，避免无限留在场景中。
 func _on_visible_on_screen_notifier_2d_screen_exited() -> void:
 	queue_free()
 
 
+## 预留 Area2D 碰撞回调；当前函数没有结算逻辑。
 func _on_area_2d_area_entered(area: Area2D) -> void:
 	pass
 
 
+## 忽略发射者；碰到实体时提交攻击并释放弹丸。
 func _on_area_2d_body_entered(body: Node2D) -> void:
 	if is_queued_for_deletion():
 		return
@@ -45,17 +50,20 @@ func _on_area_2d_body_entered(body: Node2D) -> void:
 		return
 	# Capture incoming direction, independent of the shooter's later position.
 	var attack_origin := global_position - global_transform.x.normalized() * 64.0
-	Receiver.deliver(body, Context.new(damage, attack_origin, shooter, true))
+	Receiver.deliver(body, Context.new(damage, attack_origin, shooter, true, &"projectile"))
 	queue_free()
+## 显式释放弹丸节点，供碰撞或外部寿命规则调用。
 func die()->void:
 	queue_free()
 
+## 记录枪火照明来源，以便弹丸边缘沿正确方向高亮。
 func set_fire_light_origin(origin: Vector2) -> void:
 	if not origin.is_finite(): return
 	_fire_light_origin = origin
 	_has_fire_light_origin = true
 	_update_fire_lighting()
 
+## 把枪火方向与距离传给弹丸材质参数。
 func _update_fire_lighting() -> void:
 	if _light_material == null or not _has_fire_light_origin: return
 	var toward := _fire_light_origin - global_position

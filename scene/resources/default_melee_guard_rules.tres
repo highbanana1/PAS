@@ -4,7 +4,10 @@
 
 [resource]
 script = ExtResource("1_rules")
-sword_damage = 2.0
+sword_damage = 5.0
+shotgun_pellet_count = 5
+shotgun_pellet_damage = 2
+shotgun_interval = 0.65
 sword_range = 36.0
 sword_arc = 120.0
 sword_windup = 0.045
@@ -13,6 +16,10 @@ sword_recovery = 0.11
 sword_cooldown = 0.245
 guard_maximum = 100.0
 guard_block_cost = 20.0
+guard_projectile_cost_multiplier = 0.2
+pvp_damage_multiplier = 3.0
+pve_damage_multiplier = 1.0
+sword_pvp_multiplier = 2.0
 guard_drain_duration = 10.0
 guard_recovery_duration = 15.0
 guard_arc = 140.0

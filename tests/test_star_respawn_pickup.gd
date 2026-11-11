@@ -1,12 +1,16 @@
+## 学习注释：本 SceneTree 测试验证死亡掉星与复活后重新拾取；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 
 # Catches automatic pickup when respawn re-enables a body already overlapping
 # its released star, while still permitting deliberate re-entry and other players.
 var failures: Array[String] = []
 
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(condition: bool, message: String) -> void:
 	if condition:
 		print("PASS: " + message)
@@ -14,11 +18,13 @@ func check(condition: bool, message: String) -> void:
 		failures.append(message)
 		push_error("FAIL: " + message)
 
+## 等待场景完成物理帧或信号处理，使断言观察稳定状态。
 func settle() -> void:
 	for frame in range(5):
 		await physics_frame
 	await process_frame
 
+## 构造最小可运行场景，复用星星和桌子的测试环境。
 func make_game() -> Node2D:
 	var game: Node2D = load("res://scene/main.tscn").instantiate()
 	root.add_child(game)
@@ -27,6 +33,7 @@ func make_game() -> Node2D:
 	game.get_node("enemy").set_physics_process(false)
 	return game
 
+## 组织死亡掉星与复活后重新拾取的测试场景，最后根据失败数设置进程退出码。
 func _run() -> void:
 	var game := make_game()
 	var player = game.get_node("CharacterBody2D")
@@ -82,7 +89,9 @@ func _run() -> void:
 	quit(0 if failures.is_empty() else 1)
 
 # Death fixtures now deplete one cell per hit, including duplicate-death coverage.
+## 让测试角色进入死亡状态，以验证掉落或复活链路。
 func kill_actor(actor: Node) -> void:
 	for index in range(9):
+		actor.get_combat_receiver()._physics_process(actor.cell_break_invincibility_time)
 		actor.take_damage(actor.max_hp)
 		if actor.is_dead: return

@@ -1,3 +1,5 @@
+## 比赛权威接口测试：验证角色登记、命令步进、死亡限制与离线适配。
+
 extends SceneTree
 
 # Drives the public MatchAuthority seam only: registration, bound commands,
@@ -9,18 +11,22 @@ const ADAPTER_PATH := "res://scene/script/network/offline_authority_adapter.gd"
 
 var failures: Array[String] = []
 
+## SceneTree 测试入口：延迟执行主体，确保根节点和信号已可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一个可读断言；失败项加入列表并在结尾决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 汇总失败数，输出 RESULT，并以退出码通知测试运行器。
 func _finish() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 在权威事件列表中查找指定玩家的指定事件。
 func _has_event(events: Array, type: String, player_id: String) -> bool:
 	for event in events:
 		if event is Dictionary \
@@ -29,12 +35,15 @@ func _has_event(events: Array, type: String, player_id: String) -> bool:
 			return true
 	return false
 
+## 从玩家快照读取位置，用于比较模拟前后结果。
 func _position_of(snapshot: Dictionary) -> Vector2:
 	return snapshot.get("position", Vector2.ZERO)
 
+## 从玩家快照读取速度，用于检查移动规则。
 func _velocity_of(snapshot: Dictionary) -> Vector2:
 	return snapshot.get("velocity", Vector2.ZERO)
 
+## 按用例顺序构造场景和依赖，执行本文件的所有检查。
 func _run() -> void:
 	var AuthorityScript = load(AUTHORITY_PATH)
 	check(AuthorityScript != null and AuthorityScript.can_instantiate(), "MatchAuthority exposes a loadable public module")
@@ -47,6 +56,7 @@ func _run() -> void:
 	await _test_offline_adapter()
 	_finish()
 
+## 验证登记玩家、提交命令、推进 tick 与读取快照的公共接口。
 func _test_authority_interface(AuthorityScript: Script) -> void:
 	var authority = AuthorityScript.new()
 	var player = load(PLAYER_SCENE).instantiate()
@@ -95,6 +105,7 @@ func _test_authority_interface(AuthorityScript: Script) -> void:
 
 	player.respawn_delay = 0.1
 	for index in range(9):
+		player.get_combat_receiver()._physics_process(player.cell_break_invincibility_time)
 		player.take_damage(player.max_hp)
 		if player.is_dead:
 			break
@@ -113,6 +124,7 @@ func _test_authority_interface(AuthorityScript: Script) -> void:
 	player.free()
 	await process_frame
 
+## 验证无效玩家与移除后的玩家不能继续提交命令。
 func _test_unregister_and_invalid(AuthorityScript: Script) -> void:
 	var authority = AuthorityScript.new()
 	var first = load(PLAYER_SCENE).instantiate()
@@ -152,6 +164,7 @@ func _test_unregister_and_invalid(AuthorityScript: Script) -> void:
 	replacement.free()
 	await process_frame
 
+## 验证死亡状态拒绝攻击、移动等不应执行的动作。
 func _test_dead_actions(AuthorityScript: Script) -> void:
 	var authority = AuthorityScript.new()
 	var player = load(PLAYER_SCENE).instantiate()
@@ -165,6 +178,7 @@ func _test_dead_actions(AuthorityScript: Script) -> void:
 	check(authority.submit_command(player_id, {"type": "jump"}), "Jump can be queued before death")
 	check(authority.submit_command(player_id, {"type": "dash", "direction": Vector2.RIGHT}), "Dash can be queued before death")
 	for index in range(9):
+		player.get_combat_receiver()._physics_process(player.cell_break_invincibility_time)
 		player.take_damage(player.max_hp)
 		if player.is_dead:
 			break
@@ -192,6 +206,7 @@ func _test_dead_actions(AuthorityScript: Script) -> void:
 	player.free()
 	await process_frame
 
+## 验证单机适配器复用权威规则而不依赖网络会话。
 func _test_offline_adapter() -> void:
 	var AdapterScript = load(ADAPTER_PATH)
 	check(AdapterScript != null and AdapterScript.can_instantiate(), "Offline authority adapter exposes a loadable public module")

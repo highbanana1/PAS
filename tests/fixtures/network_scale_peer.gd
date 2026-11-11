@@ -1,3 +1,4 @@
+## 16 席 ENet 压测辅助进程：一名房主和十五名客户端保持同时在线，第十七名验证满房拒绝。
 extends SceneTree
 
 ## Real-ENet Ticket 08 fixture. One host plus fifteen clients exercise all
@@ -5,6 +6,8 @@ extends SceneTree
 const Session = preload("res://scene/script/network/network_session.gd")
 const Bridge = preload("res://scene/script/network/match_network_bridge.gd")
 const Actor = preload("res://tests/fixtures/network_combat_actor.gd")
+const MAX_FINAL_LAG_TICKS := 120
+const FINAL_DRAIN_TIMEOUT_MSEC := 4000
 
 var folder: String
 var role: String
@@ -13,9 +16,11 @@ var session
 var bridge
 var actors: Dictionary = {}
 
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 写入供另一进程读取的 JSON 协调文件。
 func write(name: String, value: Dictionary) -> void:
 	var target := folder.path_join(name)
 	var temporary := target + ".tmp"
@@ -25,6 +30,7 @@ func write(name: String, value: Dictionary) -> void:
 	file.close()
 	DirAccess.rename_absolute(temporary, target)
 
+## 按帧等待异步条件，超时后返回失败而不无限阻塞。
 func wait_until(predicate: Callable, timeout_msec: int) -> bool:
 	var deadline := Time.get_ticks_msec() + timeout_msec
 	while Time.get_ticks_msec() < deadline:
@@ -32,6 +38,7 @@ func wait_until(predicate: Callable, timeout_msec: int) -> bool:
 		await create_timer(0.02).timeout
 	return bool(predicate.call())
 
+## 读取进程角色并分派对应情景；以退出码报告成功或失败。
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2: quit(2); return
@@ -43,6 +50,7 @@ func run() -> void:
 	elif role == "overflow": await run_client(true)
 	else: quit(2)
 
+## 注册房主及十五名客户端角色，持续发送快照直至收敛。
 func run_host() -> void:
 	session = Session.new()
 	root.add_child(session)
@@ -71,13 +79,21 @@ func run_host() -> void:
 		"last_tick": bridge.get_last_snapshot_tick(), "metrics": metrics,
 		"os": OS.get_name(), "processor_count": OS.get_processor_count(),
 		"duration_seconds": 5.0})
+	# Keep the transport alive while all clients receive the final fragmented tick.
+	# The measured five-second full-room sample is already frozen above.
+	await wait_until(func() -> bool:
+		for client_index in range(1, 16):
+			if read("client_%02d.json" % client_index).is_empty(): return false
+		return true, FINAL_DRAIN_TIMEOUT_MSEC + 3000)
 	session.stop()
 	quit(0 if full else 1)
 
+## 新玩家加入时分配演员并跟踪席位数。
 func _host_joined(peer_id: int, player_id: String) -> void:
 	var identity: Dictionary = session.get_identity_for_peer(peer_id)
 	_bind_actor(player_id, int(identity.get("seat", 1)))
 
+## 按席位创建测试角色，让 16 人快照具有真实实体。
 func _bind_actor(player_id: String, seat: int) -> void:
 	if player_id.is_empty() or actors.has(player_id): return
 	var actor = Actor.new()
@@ -85,6 +101,7 @@ func _bind_actor(player_id: String, seat: int) -> void:
 	root.add_child(actor)
 	if bridge.bind_actor(StringName(player_id), actor): actors[player_id] = actor
 
+## 连接并保持在线直到房主写出结果；溢出进程只应收到 room_full。
 func run_client(expect_rejection: bool) -> void:
 	var ready: Dictionary = read("ready.json")
 	var port := int(ready.get("port", 0))
@@ -113,18 +130,25 @@ func run_client(expect_rejection: bool) -> void:
 	# room and makes broadcasts race already-closed ENet peers.
 	var sampled := await wait_until(func() -> bool:
 		return not read("host_result.json").is_empty(), 10000)
-	write(result_name(false), {"ok": converged and sampled,
+	var final_tick := int(read("host_result.json").get("last_tick", -1))
+	var final_converged := sampled and await wait_until(func() -> bool:
+		return bridge.get_last_snapshot_tick() >= final_tick - MAX_FINAL_LAG_TICKS,
+		FINAL_DRAIN_TIMEOUT_MSEC)
+	write(result_name(false), {"ok": converged and sampled and final_converged,
 		"player_id": String(session.get_local_identity().get("player_id", "")),
 		"players": bridge.get_replica_states().size(),
 		"applied_snapshots": bridge.get_applied_snapshot_count(),
+		"final_converged": final_converged,
 		"last_tick": bridge.get_last_snapshot_tick(),
 		"last_batch_players": bridge.get_last_applied_batch().get("players", {}).size()})
 	if session.is_active(): session.stop()
-	quit(0 if converged and sampled else 1)
+	quit(0 if converged and sampled and final_converged else 1)
 
+## 根据是否为溢出客户端选择独立结果文件名。
 func result_name(overflow: bool) -> String:
 	return "overflow.json" if overflow else "client_%02d.json" % index
 
+## 读取协调文件；尚未出现或内容无效时返回空字典。
 func read(name: String) -> Dictionary:
 	var target := folder.path_join(name)
 	if not FileAccess.file_exists(target): return {}

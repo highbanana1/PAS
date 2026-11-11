@@ -1,3 +1,4 @@
+## 近战联机双进程脚本：验证剑、格挡、死亡掉落和物品状态都由房主裁决。
 extends SceneTree
 ## Two-process Ticket 04 fixture. Host owns sword/guard/death/items; client
 ## submits intent through the real NetworkSession command envelope and observes
@@ -17,20 +18,24 @@ var host_actor
 var client_actor
 var failures: int = 0
 
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 记录单条断言结果；失败时累加计数。
 func check(ok: bool, label: String) -> void:
 	if not ok:
 		failures += 1
 		print("FIXTURE FAIL: ", label)
 
+## 写入供另一进程读取的 JSON 协调文件。
 func write(name: String, data: Dictionary) -> void:
 	var f := FileAccess.open(folder.path_join(name + ".tmp"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(data))
 	f.close()
 	DirAccess.rename_absolute(folder.path_join(name + ".tmp"), folder.path_join(name))
 
+## 读取协调文件；尚未出现或内容无效时返回空字典。
 func read(name: String) -> Dictionary:
 	var path := folder.path_join(name)
 	if not FileAccess.file_exists(path):
@@ -38,16 +43,19 @@ func read(name: String) -> Dictionary:
 	var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return value if value is Dictionary else {}
 
+## 创建并挂载简化测试角色，供权威和副本测试。
 func make_actor(position: Vector2):
 	var actor = Actor.new()
 	actor.position = position
 	root.add_child(actor)
 	return actor
 
+## 异步等待指定帧数，使网络消息和物理步进有机会处理。
 func wait_frames(count: int) -> void:
 	for index in range(count):
 		await physics_frame
 
+## 检查死亡掉落物品已转为无主地面状态。
 func all_drops_unowned() -> bool:
 	var items := host_items()
 	if items.size() != 2:
@@ -57,6 +65,7 @@ func all_drops_unowned() -> bool:
 			return false
 	return true
 
+## 按帧等待异步条件，超时后返回失败而不无限阻塞。
 func wait_until(predicate: Callable, timeout_ms: int) -> bool:
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
@@ -65,6 +74,7 @@ func wait_until(predicate: Callable, timeout_ms: int) -> bool:
 			return true
 	return false
 
+## 读取进程角色并分派对应情景；以退出码报告成功或失败。
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	role = args[0]
@@ -93,29 +103,36 @@ func run() -> void:
 		bridge.configure(session)
 		await run_client()
 
+## 绑定加入的玩家角色，使房主可以执行权威战斗。
 func _on_player_joined(_peer_id: int, player_id: String) -> void:
 	client_id = player_id
 	client_actor = make_actor(Vector2(24, 0))
 	client_actor.respawn_delay = 5.0
 	bridge.bind_actor(StringName(client_id), client_actor)
 
+## 等待客户端已完成身份和 baseline 初始化。
 func wait_client_ready() -> bool:
 	return await wait_until(func() -> bool: return not read("client_ready.json").is_empty(), 8000)
 
+## 等待客户端观察到指定权威状态，超时即报告失败。
 func wait_observation(predicate: Callable, timeout_ms: int = 6000) -> bool:
 	return await wait_until(func() -> bool:
 		var obs := read("client_obs.json")
 		return not obs.is_empty() and predicate.call(obs), timeout_ms)
 
+## 读取房主侧格挡状态快照供断言。
 func host_guard() -> Dictionary:
 	return bridge.get_guard_state(StringName(client_id))
 
+## 读取房主侧玩家战斗快照供断言。
 func host_snapshot() -> Dictionary:
 	return bridge.get_authority().get_snapshot(StringName(client_id))
 
+## 读取房主侧物品快照供断言。
 func host_items() -> Dictionary:
 	return bridge.get_item_state().get("items", {})
 
+## 按固定步进推进房主权威时间。
 func advance_ticks(count: int) -> void:
 	for index in range(count):
 		bridge.get_authority().step()
@@ -124,6 +141,7 @@ func advance_ticks(count: int) -> void:
 ## Steps the fixed authority clock without yielding, stopping exactly on the
 ## first tick that satisfies the predicate. Used where the next real frame may
 ## immediately consume a fresh client command and move the observed value.
+## 持续推进直至目标状态出现或超过 tick 上限。
 func step_until(predicate: Callable, max_ticks: int) -> bool:
 	for index in range(max_ticks):
 		bridge.get_authority().step()
@@ -131,9 +149,11 @@ func step_until(predicate: Callable, max_ticks: int) -> bool:
 			return true
 	return false
 
+## 发布当前测试阶段与物品 ID，让客户端按相同顺序观察。
 func write_phase(phase: String, item_id: int = -1) -> void:
 	write("phase.json", {"phase": phase, "item_id": item_id})
 
+## 依次制造挥砍、格挡、死亡和掉落情景并发布权威结果。
 func run_host() -> void:
 	var deadline := Time.get_ticks_msec() + 24000
 	var result: Dictionary = {"host_id": host_id}
@@ -147,7 +167,7 @@ func run_host() -> void:
 
 	# (1) Sword hit through a real client command envelope.
 	write_phase("sword")
-	var sword_seen := await wait_observation(func(obs): return int(obs.get("host_health", -1)) == 148, 8000)
+	var sword_seen := await wait_observation(func(obs): return int(obs.get("host_health", -1)) == 145, 8000)
 	result["sword_hit"] = sword_seen
 	result["host_health_after_sword"] = int(host_actor.real_hp)
 
@@ -280,6 +300,7 @@ func run_host() -> void:
 	session.stop()
 	quit(0 if failures == 0 else 1)
 
+## 发送真实命令并验证可靠战斗同步与物品观察。
 func run_client() -> void:
 	var deadline := Time.get_ticks_msec() + 22000
 	var local_id := ""

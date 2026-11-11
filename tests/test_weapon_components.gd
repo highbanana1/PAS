@@ -1,9 +1,14 @@
+## 学习注释：本 SceneTree 测试验证武器控制器与通用武器接口；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 组织武器控制器与通用武器接口的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var actor = load("res://scene/maincharac.tscn").instantiate()
 	actor.is_locally_controlled = false
@@ -74,11 +79,12 @@ func run() -> void:
 	target.scale = Vector2(0.045,0.045)
 	target.position = robot.position + Vector2(24,0)
 	root.add_child(target); target.set_physics_process(false)
+	target.get_health_component().configure(10.0)
 	await physics_frame
 	await physics_frame
 	check(generic.attack(Vector2.RIGHT), "Sword can attack for an arbitrary body from an unrelated mount")
 	blade._physics_process(0.3)
-	check(target.health == 3 and not blade.is_swinging, "A large physics interval crossing the sweep still hits exactly once")
+	check(target.health == 5 and not blade.is_swinging, "A large physics interval crossing the sweep still hits exactly once")
 	var aim_before: Vector2 = generic.aim_direction
 	Input.action_press("fire"); generic._process(0.0); Input.action_release("fire")
 	check(generic.aim_direction == aim_before and not blade.is_swinging, "Generic actors do not implicitly opt in to local mouse aim or fire")

@@ -23,9 +23,11 @@ var _event_id: int = 0
 var _tick: int = 0
 var _player_rules: Dictionary = {}
 
+## 保存玩家的共享近战规则，供权威挥砍使用。
 func configure_player(player_id: StringName, rules: Dictionary) -> void:
 	_player_rules[player_id] = (rules if not rules.is_empty() else _default_rules()).duplicate(true)
 
+## 清理离场玩家的规则、冷却和未完成动作。
 func remove_player(player_id: StringName) -> void:
 	_player_rules.erase(player_id)
 	_next_sword_tick.erase(player_id)
@@ -36,6 +38,7 @@ func remove_player(player_id: StringName) -> void:
 			kept.append(action)
 	_pending = kept
 
+## 校验角色、方向、生命和冷却后创建一次待结算挥砍；客户端不能自行声明命中。
 func request_sword(player_id: StringName, actor: Node, direction: Variant, action_id: int,
 		tick: int, life_id: int, guard) -> bool:
 	if not is_instance_valid(actor) or not actor is Node2D:
@@ -97,7 +100,8 @@ func request_sword(player_id: StringName, actor: Node, direction: Variant, actio
 	})
 	return true
 
-func step(tick: int, players: Dictionary) -> void:
+## 按服务器 tick 推进所有挥砍并检测扫过扇区内的目标。
+func step(tick: int, players: Dictionary, enemies: Dictionary = {}) -> void:
 	_tick = tick
 	for index in range(_pending.size() - 1, -1, -1):
 		var action: Dictionary = _pending[index]
@@ -115,7 +119,7 @@ func step(tick: int, players: Dictionary) -> void:
 		var sweep_ticks := maxi(int(action.get("sweep_ticks", 1)), 1)
 		var previous := _sweep_progress(float(sweep_step) / float(sweep_ticks))
 		var current := _sweep_progress(float(sweep_step + 1) / float(sweep_ticks))
-		_sweep_sector(action, attacker, players, previous, current)
+		_sweep_sector(action, attacker, players, enemies, previous, current)
 		sweep_step += 1
 		action["sweep_step"] = sweep_step
 		if sweep_step >= sweep_ticks:
@@ -125,6 +129,7 @@ func step(tick: int, players: Dictionary) -> void:
 					"attacker_id": String(action.player_id),
 					"attacker_life_id": int(action.attacker_life_id)})
 
+## 导出挥砍事件与当前动作状态供表现端消费。
 func get_state() -> Dictionary:
 	return {
 		"revision": _event_id,
@@ -138,6 +143,7 @@ func get_state() -> Dictionary:
 func is_busy(player_id: StringName, tick: int) -> bool:
 	return tick < int(_busy_until_tick.get(player_id, -1))
 
+## 在复活时清除上一生命的挥砍、忙碌状态和去重记录。
 func reset_player(player_id: StringName, next_life: int) -> void:
 	_next_sword_tick.erase(player_id)
 	_busy_until_tick.erase(player_id)
@@ -152,16 +158,20 @@ func reset_player(player_id: StringName, next_life: int) -> void:
 		"attacker_life_id": next_life,
 	})
 
+## 读取指定玩家规则，缺少配置时使用统一默认值。
 func _rules_for(player_id: StringName) -> Dictionary:
 	var rules_variant: Variant = _player_rules.get(player_id, {})
 	return rules_variant if rules_variant is Dictionary and not rules_variant.is_empty() else _default_rules()
 
+## 从共享规则模块取得权威默认近战参数。
 func _default_rules() -> Dictionary:
 	return Rules.new().to_authority_config().sword
 
+## 把秒转换为固定步进 tick，避免浮点计时漂移。
 func _duration_ticks(seconds: float) -> int:
 	return maxi(int(ceil(seconds / FIXED_STEP)), 1)
 
+## 确认动作发起者仍是可攻击的当前生命角色。
 func _action_attacker(action: Dictionary, players: Dictionary) -> Node2D:
 	var attacker_record: Dictionary = players.get(StringName(action.player_id), {})
 	var attacker: Node2D = attacker_record.get("actor")
@@ -175,7 +185,8 @@ func _action_attacker(action: Dictionary, players: Dictionary) -> Node2D:
 func _sweep_progress(progress: float) -> float:
 	return 1.0 - pow(1.0 - progress, 2.0)
 
-func _sweep_sector(action: Dictionary, attacker: Node2D, players: Dictionary,
+## 检测本帧挥砍新扫过的角度区间，并对合法目标结算一次命中。
+func _sweep_sector(action: Dictionary, attacker: Node2D, players: Dictionary, enemies: Dictionary,
 		previous: float, current: float) -> void:
 	var attacker_id := String(action.player_id)
 	var life_id := int(action.attacker_life_id)
@@ -189,7 +200,7 @@ func _sweep_sector(action: Dictionary, attacker: Node2D, players: Dictionary,
 	var sector_start := maxf(lerpf(-half_angle, half_angle, previous) - padding, -half_angle)
 	var sector_finish := minf(lerpf(-half_angle, half_angle, current) + padding, half_angle)
 	var targets := _targets(
-		attacker, action.direction, players, attacker_id, sector_start, sector_finish, attack_range)
+		attacker, action.direction, players, enemies, attacker_id, sector_start, sector_finish, attack_range)
 	var hits: Dictionary = action.hits
 	for target_record: Dictionary in targets:
 		var target_actor: Node2D = target_record.get("actor")
@@ -225,7 +236,7 @@ func _sweep_sector(action: Dictionary, attacker: Node2D, players: Dictionary,
 		# The guard decision was made above against host state. Passing an
 		# unblockable context here prevents the target's local component from
 		# charging or deciding a second time.
-		var result: int = Receiver.deliver(target_actor, Context.new(damage, origin, attacker, false))
+		var result: int = Receiver.deliver(target_actor, Context.new(damage, origin, attacker, false, &"sword"))
 		_emit({
 			"type": "sword_hit",
 			"action_id": int(action.action_id),
@@ -237,18 +248,22 @@ func _sweep_sector(action: Dictionary, attacker: Node2D, players: Dictionary,
 			"result": result,
 		})
 
+## 用动作、目标和生命编号组成去重键，避免同一次挥砍反复伤害。
 func _hit_key(action: Dictionary, target_id: String, target_life: int) -> String:
 	return "%s:%d:%d:%s:%d" % [
 		String(action.player_id), int(action.attacker_life_id),
 		int(action.action_id), target_id, target_life,
 	]
 
-func _targets(attacker: Node2D, direction: Vector2, players: Dictionary, attacker_id: String,
+## 按距离、扇区和状态筛选候选角色。
+func _targets(attacker: Node2D, direction: Vector2, players: Dictionary, enemies: Dictionary, attacker_id: String,
 		sector_start: float, sector_finish: float, attack_range: float) -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
-	for player_id: StringName in players:
-		var record: Dictionary = players[player_id]
-		if String(player_id) == attacker_id:
+	var targets: Dictionary = players.duplicate()
+	targets.merge(enemies)
+	for target_id: Variant in targets:
+		var record: Dictionary = targets[target_id]
+		if String(target_id) == attacker_id:
 			continue
 		var actor: Node2D = record.get("actor")
 		if not is_instance_valid(actor) or actor.get("is_dead") == true \
@@ -265,13 +280,14 @@ func _targets(attacker: Node2D, direction: Vector2, players: Dictionary, attacke
 			continue
 		if not _has_line_of_sight(attacker, actor):
 			continue
-		candidates.append({"id": String(player_id), "actor": actor,
+		candidates.append({"id": String(target_id), "actor": actor,
 			"life_id": int(record.get("life_id", 1)), "guard": record.get("guard"),
 			"distance": distance})
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a.distance) < float(b.distance))
 	return candidates
 
+## 用世界碰撞检查攻击者与目标之间是否被地形阻挡。
 func _has_line_of_sight(attacker: Node2D, target: Node2D) -> bool:
 	if not attacker.is_inside_tree() or not target.is_inside_tree():
 		return true
@@ -280,6 +296,7 @@ func _has_line_of_sight(attacker: Node2D, target: Node2D) -> bool:
 		query.exclude = [attacker.get_rid()]
 	return attacker.get_world_2d().direct_space_state.intersect_ray(query).is_empty()
 
+## 记录带编号的近战事件，供可靠同步和打击反馈使用。
 func _emit(event: Dictionary) -> void:
 	_event_id += 1
 	event["event_id"] = _event_id

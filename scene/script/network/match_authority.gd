@@ -24,7 +24,18 @@ var _seen_melee_revision: int = 0
 var _seen_item_revision: int = 0
 var _seen_extraction_revision: int = 0
 var _seen_match_revision: int = 0
+var _respawn_selector: Callable = Callable()
+var _enemy_provider: Callable = Callable()
 
+## The host may supply a map-specific respawn point; other modes keep their actor spawn.
+func set_respawn_selector(selector: Callable) -> void:
+	_respawn_selector = selector
+
+## Map enemies remain separate from player identities and never occupy seats.
+func set_enemy_provider(provider: Callable) -> void:
+	_enemy_provider = provider
+
+## 把稳定玩家 ID 与房主上的角色节点绑定，并初始化生命、移动和战斗记录。
 func register_player(player_id: StringName, actor: Node, config: Dictionary = {}) -> bool:
 	if player_id == &"" or not is_instance_valid(actor) or _players.has(player_id):
 		return false
@@ -42,6 +53,7 @@ func register_player(player_id: StringName, actor: Node, config: Dictionary = {}
 	var guard = _guard_script.new()
 	guard.configure(combat_config.guard, life_id)
 	_melee.configure_player(player_id, combat_config.sword)
+	_shotgun.configure_player(player_id, combat_config.shotgun)
 	var record: Dictionary = {
 		"id": player_id,
 		"actor": actor,
@@ -64,6 +76,7 @@ func register_player(player_id: StringName, actor: Node, config: Dictionary = {}
 	_emit_event("player_registered", record, {"position": _actor_position(actor)})
 	return true
 
+## 移除玩家并释放星星归属；物品掉落由调用方在此之前处理。
 func unregister_player(player_id: StringName) -> bool:
 	if not _players.has(player_id):
 		return false
@@ -72,6 +85,7 @@ func unregister_player(player_id: StringName) -> bool:
 	_extraction.release_player(player_id, _actor_position(record["actor"]) if is_instance_valid(record.get("actor")) else Vector2.ZERO)
 	_players.erase(player_id)
 	_melee.remove_player(player_id)
+	_shotgun.remove_player(player_id)
 	_clear_actions(record)
 	_emit_event("player_unregistered", record, {})
 	return true
@@ -90,6 +104,7 @@ func suspend_player(player_id: StringName) -> bool:
 	_emit_event("player_suspended", record)
 	return true
 
+## 恢复保留角色的在线状态，继续使用原有身份与权威状态。
 func resume_player(player_id: StringName) -> bool:
 	if not _players.has(player_id): return false
 	var record: Dictionary = _players[player_id]
@@ -117,6 +132,7 @@ func expire_player(player_id: StringName) -> bool:
 	_emit_event("player_reservation_expired", record, {"dropped_items": dropped})
 	return unregister_player(player_id)
 
+## 从角色与注册参数读取战斗数值，统一交给战斗裁决模块。
 func _combat_config(actor: Node, registration: Dictionary) -> Dictionary:
 	var candidate: Variant = registration.get("combat_rules", {})
 	if (not candidate is Dictionary or (candidate as Dictionary).is_empty()) \
@@ -130,17 +146,20 @@ func _combat_config(actor: Node, registration: Dictionary) -> Dictionary:
 func configure_extraction(seconds: float = 30.0) -> bool:
 	return _extraction.configure(seconds)
 
+## 把地图星星的稳定 ID 和位置登记进权威撤离状态。
 func register_star(star_id: StringName, position: Vector2) -> bool:
 	var accepted: bool = _extraction.register_star(star_id, position)
 	if accepted: _touch_domain()
 	return accepted
 
+## 登记地图撤离点及其作用半径，供交付和倒计时判断。
 func register_extraction_point(point_id: StringName, position: Vector2,
 		radius: float = 48.0) -> bool:
 	var accepted: bool = _extraction.register_point(point_id, position, radius)
 	if accepted: _touch_domain()
 	return accepted
 
+## 返回星星、撤离点和归属的权威状态快照。
 func get_extraction_state() -> Dictionary:
 	return _extraction.get_state()
 
@@ -160,9 +179,11 @@ func start_match(duration_ticks: int = 36000) -> bool:
 	if started: _touch_domain()
 	return started
 
+## 返回比赛阶段、剩余时间、配额和结算结果。
 func get_match_state() -> Dictionary:
 	return _match.get_state()
 
+## 提取撤离规则需要的玩家位置及存活状态。
 func _extraction_players() -> Dictionary:
 	var players: Dictionary = {}
 	for player_id: StringName in _players:
@@ -178,6 +199,7 @@ func _extraction_players() -> Dictionary:
 		}
 	return players
 
+## 完成一名玩家的撤离，标记胜利并退出后续战斗。
 func _complete_extraction(player_id: StringName) -> void:
 	if not _players.has(player_id): return
 	var record: Dictionary = _players[player_id]
@@ -331,10 +353,12 @@ func submit_command(player_id: StringName, command: Dictionary, sequence: int = 
 		_:
 			return false
 
+## 记录已处理的最大输入序列，让客户端清除对应的预测输入。
 func _acknowledge(record: Dictionary, sequence: int) -> void:
 	if sequence > int(record.get("last_sequence", -1)):
 		record["last_sequence"] = sequence
 
+## 推进一次固定权威帧：先结算撤离优先级，再推进战斗、死亡复活与比赛时间。
 func step() -> void:
 	_tick += 1
 	if bool(_match.get_state().get("ended", false)): return
@@ -346,16 +370,19 @@ func step() -> void:
 		_step_player(_players[player_id])
 	# All actors moved for this tick before melee and pellets resolve. Deaths
 	# caused by weapon damage are observed by the lifecycle on the next tick.
-	_melee.step(_tick, _players)
+	var enemies: Dictionary = _enemy_provider.call() if _enemy_provider.is_valid() else {}
+	_melee.step(_tick, _players, enemies)
 	_shotgun.step(_tick, _players)
 	# Post-combat pass only cancels bindings or drops on death; never awards wins.
 	_extraction.reconcile(_extraction_players())
 	_match.step(_tick, _extraction.get_state())
 	_sync_domain_revisions()
 
+## 返回当前权威帧号，网络包和事件用它排序。
 func get_tick() -> int:
 	return _tick
 
+## 返回当前注册的稳定玩家 ID 列表。
 func get_player_ids() -> Array[StringName]:
 	var result: Array[StringName] = []
 	for player_id: StringName in _players.keys():
@@ -404,6 +431,7 @@ func get_combat_snapshots() -> Dictionary:
 		result[String(player_id)] = compact
 	return result
 
+## 构建指定玩家的完整权威状态，供基线与定向查询使用。
 func get_snapshot(player_id: StringName) -> Dictionary:
 	if not _players.has(player_id):
 		return {}
@@ -435,23 +463,28 @@ func get_snapshot(player_id: StringName) -> Dictionary:
 		"items": _items.get_inventory(player_id),
 	}
 
+## 取出并清空本帧事件队列，防止同一事件重复广播。
 func drain_events() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	result.append_array(_events)
 	_events.clear()
 	return result
 
+## 读取指定玩家的权威格挡状态。
 func get_guard_state(player_id: StringName) -> Dictionary:
 	if not _players.has(player_id):
 		return {}
 	return _players[player_id]["guard"].get_state()
 
+## 读取所有物品与背包的权威状态。
 func get_item_state() -> Dictionary:
 	return _items.get_state()
 
+## 按稳定物品 ID 读取物品状态。
 func get_item(item_id: int) -> Dictionary:
 	return _items.get_item(item_id)
 
+## 读取散落在场景中的权威物品列表。
 func get_world_items() -> Array:
 	return _items.get_world_items()
 
@@ -465,6 +498,7 @@ func grant_item(player_id: StringName, item_type: Variant, remaining: float, cap
 		_touch_domain()
 	return item_id
 
+## 推进一名注册玩家：死亡时处理复活计时，存活时处理格挡、动作和移动。
 func _step_player(record: Dictionary) -> void:
 	if bool(record["extracted"]):
 		return
@@ -503,6 +537,7 @@ func _step_player(record: Dictionary) -> void:
 		(actor as CharacterBody2D).move_and_slide()
 	record["revision"] = int(record["revision"]) + 1
 
+## 推进死亡倒计时；到期时按出生位置复活并刷新生命标识。
 func _step_dead(record: Dictionary, actor: Node) -> void:
 	_clear_actions(record)
 	var remaining := float(record["respawn_remaining"])
@@ -524,7 +559,12 @@ func _step_dead(record: Dictionary, actor: Node) -> void:
 	record["revision"] = int(record["revision"]) + 1
 	if remaining <= 0.0:
 		if actor.has_method("respawn"):
-			actor.respawn(_spawn_position(record, actor))
+			var position := _spawn_position(record, actor)
+			if _respawn_selector.is_valid():
+				var selected: Variant = _respawn_selector.call(record["id"], position)
+				if selected is Vector2 and selected.is_finite(): position = selected
+			if actor.get("spawn_position") != null: actor.set("spawn_position", position)
+			actor.respawn(position)
 		record["dead"] = false
 		record["respawn_remaining"] = 0.0
 		record["life_id"] = int(record["life_id"]) + 1
@@ -536,6 +576,7 @@ func _step_dead(record: Dictionary, actor: Node) -> void:
 			"health": _actor_health(actor, "real_hp"),
 		})
 
+## 判断玩家是否仍可发出动作，过滤死亡、撤离和离线状态。
 func _accepts_actions(record: Dictionary) -> bool:
 	if not bool(record["online"]): return false
 	if bool(record["extracted"]): return false
@@ -546,10 +587,12 @@ func _accepts_actions(record: Dictionary) -> bool:
 	_clear_actions(record)
 	return false
 
+## 清除暂存输入，避免旧按键在复活或重连后继续生效。
 func _clear_actions(record: Dictionary) -> void:
 	var actions: Array = record["actions"]
 	actions.clear()
 
+## 把已验证的动作意图交给角色与战斗模块执行。
 func _apply_actions(record: Dictionary, actor: Node) -> void:
 	var actions: Array = record["actions"]
 	if actions.is_empty():
@@ -563,18 +606,21 @@ func _apply_actions(record: Dictionary, actor: Node) -> void:
 				motor.request_dash(action.get("direction", Vector2.ZERO))
 	actions.clear()
 
+## 提取有限且合法的方向，异常输入回退到既定方向。
 func _requested_direction(command: Dictionary, fallback: Vector2) -> Vector2:
 	var requested: Variant = command.get("direction", fallback)
 	if requested is Vector2 and requested.is_finite():
 		return requested.limit_length(1.0)
 	return fallback
 
+## 从角色配置读取复活秒数并提供安全默认值。
 func _respawn_delay(actor: Node) -> float:
 	var value: Variant = actor.get("respawn_delay")
 	if value is float or value is int:
 		return maxf(float(value), 0.05)
 	return 5.0
 
+## 选择角色配置或注册时保存的出生位置。
 func _spawn_position(record: Dictionary, actor: Node) -> Vector2:
 	var value: Variant = actor.get("spawn_position")
 	if value is Vector2 and value.is_finite():
@@ -582,6 +628,7 @@ func _spawn_position(record: Dictionary, actor: Node) -> Vector2:
 	var fallback: Variant = record.get("spawn_position", Vector2.ZERO)
 	return fallback if fallback is Vector2 else Vector2.ZERO
 
+## 把权威复活剩余时间同步到角色表现模块。
 func _set_respawn_remaining(actor: Node, seconds: float) -> void:
 	if not actor.has_method("get_respawn_component"):
 		return
@@ -589,19 +636,24 @@ func _set_respawn_remaining(actor: Node, seconds: float) -> void:
 	if is_instance_valid(lifecycle) and lifecycle.has_method("set_authority_remaining"):
 		lifecycle.set_authority_remaining(seconds)
 
+## 读取角色的当前位置，隐藏具体节点类型。
 func _actor_position(actor: Node) -> Vector2:
 	return (actor as Node2D).global_position if actor is Node2D else Vector2.ZERO
 
+## 读取角色的速度，供快照和判定使用。
 func _actor_velocity(actor: Node) -> Vector2:
 	return (actor as CharacterBody2D).velocity if actor is CharacterBody2D else Vector2.ZERO
 
+## 读取角色接地状态，供移动与跳跃判定使用。
 func _actor_on_floor(actor: Node) -> bool:
 	return (actor as CharacterBody2D).is_on_floor() if actor is CharacterBody2D else false
 
+## 安全读取角色的生命数值属性。
 func _actor_health(actor: Node, property_name: String) -> float:
 	var value: Variant = actor.get(property_name)
 	return float(value) if value is float or value is int else 0.0
 
+## 生成带权威帧号和玩家身份的领域事件。
 func _emit_event(event_type: String, record: Dictionary, extra: Dictionary = {}) -> void:
 	var event: Dictionary = {
 		"type": event_type,
@@ -612,9 +664,11 @@ func _emit_event(event_type: String, record: Dictionary, extra: Dictionary = {})
 	event.merge(extra, true)
 	_events.append(event)
 
+## 增加领域状态修订号，使客户端识别新状态。
 func _touch_domain() -> void:
 	_domain_revision += 1
 
+## 同步战斗、物品和撤离子模块的修订号。
 func _sync_domain_revisions() -> void:
 	var match_revision: int = int(_match.get_state().get("revision", 0))
 	if match_revision != _seen_match_revision:
@@ -636,6 +690,7 @@ func _sync_domain_revisions() -> void:
 		_seen_extraction_revision = extraction_revision
 		_touch_domain()
 
+## 返回需要可靠同步的战斗状态检查点。
 func get_combat_state() -> Dictionary:
 	var shotgun_state: Dictionary = _shotgun.get_state()
 	var melee_state: Dictionary = _melee.get_state()

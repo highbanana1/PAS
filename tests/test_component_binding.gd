@@ -1,9 +1,14 @@
+## 学习注释：本 SceneTree 测试验证玩家场景对组件的装配；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 组织玩家场景对组件的装配的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var game = load("res://scene/main.tscn").instantiate()
 	root.add_child(game); current_scene = game
@@ -47,7 +52,9 @@ func run() -> void:
 	quit(0 if failures.is_empty() else 1)
 
 # Death fixtures now deplete one cell per hit, including duplicate-death coverage.
+## 让测试角色进入死亡状态，以验证掉落或复活链路。
 func kill_actor(actor: Node) -> void:
 	for index in range(9):
+		actor.get_combat_receiver()._physics_process(actor.cell_break_invincibility_time)
 		actor.take_damage(actor.max_hp)
 		if actor.is_dead: return

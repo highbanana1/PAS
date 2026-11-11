@@ -8,6 +8,7 @@ var _rules: Dictionary = Rules.new().to_authority_config().guard
 var maximum: float = Rules.DEFAULT_GUARD_MAXIMUM
 var value: float = Rules.DEFAULT_GUARD_MAXIMUM
 var block_cost: float = Rules.DEFAULT_GUARD_BLOCK_COST
+var projectile_cost_multiplier: float = 0.2
 var duration: float = Rules.DEFAULT_GUARD_DRAIN
 var recovery_duration: float = Rules.DEFAULT_GUARD_RECOVERY
 var angle: float = Rules.DEFAULT_GUARD_ARC
@@ -18,10 +19,12 @@ var exhausted: bool = false
 var life_id: int = 1
 var revision: int = 0
 
+## 从共享规则载入数值并为新生命重置格挡状态。
 func configure(rules: Dictionary, next_life: int = life_id) -> void:
 	_rules = (rules if not rules.is_empty() else Rules.new().to_authority_config().guard).duplicate(true)
 	reset(next_life)
 
+## 校验存活与 life_id 后接收按住/松开意图；蓝条耗尽时保持锁定。
 func request(enabled: bool, facing: Vector2, alive: bool, current_life: int) -> bool:
 	if current_life != life_id or not alive:
 		return false
@@ -63,7 +66,8 @@ func tick(delta: float) -> bool:
 		revision += 1
 	return changed
 
-func try_block(toward_attack: Vector2, alive: bool) -> Dictionary:
+## 只对正面扇区内攻击结算格挡，并按命中扣除资源；返回结果供伤害裁决。
+func try_block(toward_attack: Vector2, alive: bool, projectile: bool = false) -> Dictionary:
 	if not alive or not is_guarding or exhausted or value <= 0.0:
 		return {"blocked": false}
 	if not toward_attack.is_finite() or toward_attack.is_zero_approx():
@@ -71,7 +75,7 @@ func try_block(toward_attack: Vector2, alive: bool) -> Dictionary:
 	var toward := toward_attack.normalized()
 	if direction.dot(toward) < cos(deg_to_rad(angle * 0.5)):
 		return {"blocked": false}
-	value = maxf(value - block_cost, 0.0)
+	value = maxf(value - block_cost * (projectile_cost_multiplier if projectile else 1.0), 0.0)
 	if value <= 0.0:
 		exhausted = true
 		_set_guard(false)
@@ -95,11 +99,13 @@ func cancel() -> bool:
 		revision += 1
 	return changed
 
+## 复活或重新绑定时恢复满条、朝向和可用状态。
 func reset(next_life: int = life_id) -> void:
 	life_id = next_life
 	maximum = float(_rules.get("maximum", Rules.DEFAULT_GUARD_MAXIMUM))
 	value = maximum
 	block_cost = float(_rules.get("block_cost", Rules.DEFAULT_GUARD_BLOCK_COST))
+	projectile_cost_multiplier = float(_rules.get("projectile_cost_multiplier", 0.2))
 	duration = float(_rules.get("duration", Rules.DEFAULT_GUARD_DRAIN))
 	recovery_duration = float(_rules.get("recovery_duration", Rules.DEFAULT_GUARD_RECOVERY))
 	angle = float(_rules.get("angle", Rules.DEFAULT_GUARD_ARC))
@@ -109,6 +115,7 @@ func reset(next_life: int = life_id) -> void:
 	is_guarding = false
 	revision += 1
 
+## 输出供可靠战斗同步使用的格挡快照。
 func get_state() -> Dictionary:
 	return {
 		"life_id": life_id,
@@ -125,5 +132,6 @@ func get_state() -> Dictionary:
 		"revision": revision,
 	}
 
+## 集中切换格挡标志，避免请求与耗尽路径出现不同结果。
 func _set_guard(enabled: bool) -> void:
 	is_guarding = enabled

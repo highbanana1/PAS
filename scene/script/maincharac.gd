@@ -1,3 +1,5 @@
+## 玩家角色入口：组合移动、生命、背包、武器与联机复制；仅本地拥有者读取输入。
+
 extends CharacterBody2D
 class_name Player
 const Health = preload("res://scene/script/components/health_component.gd")
@@ -7,8 +9,10 @@ const Lifecycle = preload("res://scene/script/components/respawn_component.gd")
 const Carry = preload("res://scene/script/components/carry_component.gd")
 const Motor = preload("res://scene/script/components/character_motor.gd")
 const Presentation = preload("res://scene/script/components/combat_presentation.gd")
-const HealthData = preload("res://scene/script/items/health_item_data.gd")
-const JumpData = preload("res://scene/script/items/jump_item_data.gd")
+const ReplicaLife = preload("res://scene/script/network/replica_life_tracker.gd")
+var _replica_life = ReplicaLife.new()
+const InventoryReplicaScript = preload("res://scene/script/network/inventory_replica.gd")
+var _inventory_replica = InventoryReplicaScript.new()
 var _presentation = Presentation.new()
 var _motor = Motor.new()
 var _lifecycle = Lifecycle.new()
@@ -30,6 +34,7 @@ var _health_item_drops = HealthItemDrops.new()
 var _health = Health.new()
 var _receiver = Receiver.new()
 
+## 对象创建时初始化默认数据，不依赖已经挂入场景树的节点。
 func _init() -> void:
 	_item_input.name = "LocalItemInput"
 	add_child(_item_input)
@@ -52,42 +57,55 @@ func _init() -> void:
 	add_child(_health)
 	add_child(_receiver)
 
+## 返回武器控制器持有的格挡模块。
 func get_guard_component() -> Node:
 	return $WeaponController.get_guard_component()
 
+## 返回场景中的武器控制器节点。
 func get_weapon_controller() -> Node:
 	return $WeaponController
 
+## 把本地可调战斗数值整理成权威端使用的配置。
 func get_authority_combat_config() -> Dictionary:
 	return $WeaponController.get_authority_combat_config()
 
+## 返回负责移动、跳跃和冲刺的移动模块。
 func get_motor() -> Node:
 	return _motor
 
+## 返回负责死亡倒计时与复活的模块。
 func get_respawn_component() -> Node:
 	return _lifecycle
 
+## 返回管理携带星星的模块。
 func get_carry_component() -> Node:
 	return _carry
 
+## 返回玩家专用受击表现模块。
 func get_hurt_presentation() -> Node:
 	return _hurt_presentation
 
+## 返回统一攻击接收器，供子弹和剑结算。
 func get_combat_receiver() -> Node:
 	return _receiver
 
+## 返回死亡掉落道具的生成模块。
 func get_health_item_drop_component() -> Node:
 	return _health_item_drops
 
+## 返回通用顺位背包模块。
 func get_inventory_component() -> Node:
 	return _health_items
 
+## 返回承载回血道具的背包模块，供旧调用兼容。
 func get_health_item_component() -> Node:
 	return _health_items
 
+## 返回分格生命背后的数值模块。
 func get_health_component() -> Node:
 	return _health
 
+## 响应生命、变化信号，并把结果同步到当前状态或界面。
 func _on_health_changed(_current: float, _maximum: float) -> void:
 	health_changed.emit()
 
@@ -111,16 +129,10 @@ var network_authority: bool = false
 ## decide contact damage, while the host must keep the existing contact rules.
 var network_simulation_authority: bool = false
 var _extracted: bool = false
-var _authority_item_signature: String = ""
 ## Replica presentation dedupe. The presenter only reacts to a strictly newer
 ## life or a changed dead flag on the current life, so duplicate/out-of-order
 ## snapshots cannot replay death or respawn visuals.
 var _applying_replica: bool = false
-var _replica_initialized: bool = false
-var _replica_life_id: int = 0
-var _replica_dead: bool = false
-var _replica_death_plays: int = 0
-var _replica_respawn_plays: int = 0
 var is_dead: bool:
 	get: return _lifecycle.dead
 	set(value): _lifecycle.dead = value
@@ -148,6 +160,8 @@ const JUMP_VELOCITY = -400.0
 const MAX_HEALTH_CELLS: int = 8
 @export_range(1, 8, 1) var starting_health_cells: int = 5
 @export_range(1.0, 1000.0, 1.0, "or_greater") var health_per_cell: float = 30.0
+## Losing a whole cell protects this life from every damage source for this long.
+@export_range(0.0, 10.0, 0.1, "suffix:s") var cell_break_invincibility_time: float = 2.0
 var max_hp: float:
 	get: return _health.maximum
 	set(value): _health.set_maximum(minf(value, health_per_cell * MAX_HEALTH_CELLS))
@@ -188,6 +202,7 @@ var jump_count: int:
 	get: return _motor.jump_count
 	set(value): _motor.jump_count = value
 
+## 连接生命、死亡、输入与表现模块；初始化离线角色和可供联机切换的依赖。
 func _ready() -> void:
 	_health_items.configure(self)
 	_item_input.configure(self, _health_items)
@@ -197,6 +212,7 @@ func _ready() -> void:
 	_health.configure(clampi(starting_health_cells, 1, MAX_HEALTH_CELLS) * health_per_cell)
 	_health.changed.connect(_on_health_changed)
 	_health.depleted.connect(func(): _die_logic(0.0))
+	_receiver.cell_break_invincibility_time = cell_break_invincibility_time
 	_receiver.configure(self, _health, $WeaponController.try_block)
 	spawn_position = global_position
 	_alive_collision_layer = collision_layer
@@ -217,7 +233,8 @@ func queue_contact_damage(amount: float, origin: Vector2) -> void:
 	# Remote replicas only mirror host health. The host simulation keeps the
 	# existing contact-damage path and its contact-only invincibility window.
 	if network_authority and not network_simulation_authority: return
-	if is_dead or not hitable or not is_finite(amount) or amount <= 0.0 or not origin.is_finite(): return
+	if is_dead or not hitable or _receiver.is_cell_invincible() \
+			or not is_finite(amount) or amount <= 0.0 or not origin.is_finite(): return
 	if _pending_contact != null: return
 	_pending_contact = Context.new(amount, origin, null, false)
 	get_hit = true
@@ -245,15 +262,19 @@ func take_damage(dmg: float) -> void:
 	_receiver.receive_attack(Context.new(dmg, global_position, null, false))
 
 
+## 处理一次攻击，先尝试格挡，再对生命值结算剩余伤害。
 func receive_attack(dmg: float, attack_origin: Vector2, blockable: bool = true) -> bool:
 	# Compatibility API: true only means blocked. New attacks use typed results.
 	return _receiver.receive_attack(Context.new(dmg, attack_origin, null, blockable)) == Context.Result.BLOCKED
 
+## 监听生命变化，首次归零时触发死亡流程；复制更新期间不重复触发。
 func _die_logic(health: float) -> void:
 	if _applying_replica: return
 	if health <= 0.0: _lifecycle.die()
 
+## 处理死亡时的背包、星星与武器状态；联网权威端负责最终掉落归属。
 func _on_death() -> void:
+	_receiver.reset_cell_invincibility()
 	var dropped_items := _health_items.take_all_items()
 	# Authority-owned deaths drop exactly once from the item checkpoint. The
 	# local component must not create a second world item in network mode.
@@ -281,9 +302,11 @@ func _on_death() -> void:
 	respawn_countdown_changed.emit(respawn_time_left)
 
 
+## 在指定位置复活，并重置生命、输入、武器及相关暂态。
 func respawn(at_position: Vector2) -> void:
 	_lifecycle.respawn(at_position)
 
+## 控制本节点是否自行推进死亡等规则，避免与权威比赛模块重复结算。
 func set_authority_controlled(enabled: bool) -> void:
 	if authority_controlled == enabled: return
 	authority_controlled = enabled
@@ -309,6 +332,7 @@ func set_network_authority(enabled: bool, simulation_authority: bool = false) ->
 		clear_network_intents()
 		_reset_replica_presentation()
 
+## 把本地输入连接到网络桥；返回绑定是否成功。
 func bind_network_intents(bridge: Node, player_id: StringName) -> bool:
 	if not network_authority:
 		return false
@@ -316,10 +340,12 @@ func bind_network_intents(bridge: Node, player_id: StringName) -> bool:
 	var item_ok: bool = _item_input.bind_network_intents(bridge, player_id)
 	return combat_ok and item_ok
 
+## 解除网络意图绑定，防止旧会话继续发送命令。
 func clear_network_intents() -> void:
 	$WeaponController.clear_network_intents()
 	_item_input.clear_network_intents()
 
+## 按权威格挡状态更新本地蓝条与防守表现。
 func apply_authoritative_guard(state: Dictionary) -> void:
 	$WeaponController.apply_authoritative_guard(state)
 
@@ -327,14 +353,10 @@ func apply_authoritative_guard(state: Dictionary) -> void:
 ## and plays one death/respawn transition per life; it never decides damage,
 ## drops or respawn. Duplicate and old-life states are ignored for presentation.
 func apply_replica_state(state: Dictionary) -> bool:
-	if state.is_empty():
-		return false
-	var life := int(state.get("life_id", _replica_life_id))
-	if _replica_initialized and life < _replica_life_id:
-		return false
+	var transition: StringName = _replica_life.observe(state)
+	if transition == &"rejected": return false
 	if state.has("extracted"):
 		set_extracted(bool(state["extracted"]))
-	var dead := bool(state.get("dead", _replica_dead))
 	_applying_replica = true
 	if state.has("position"):
 		var position: Variant = state["position"]
@@ -344,25 +366,8 @@ func apply_replica_state(state: Dictionary) -> bool:
 		var velocity_value: Variant = state["velocity"]
 		if velocity_value is Vector2 and (velocity_value as Vector2).is_finite():
 			velocity = velocity_value
-	if not _replica_initialized:
-		_replica_initialized = true
-		_replica_life_id = life
-		_replica_dead = dead
-		if dead:
-			_play_replica_death()
-	elif life > _replica_life_id:
-		_replica_life_id = life
-		_replica_dead = dead
-		if dead:
-			_play_replica_death()
-		else:
-			_play_replica_respawn()
-	elif dead != _replica_dead:
-		_replica_dead = dead
-		if dead:
-			_play_replica_death()
-		else:
-			_play_replica_respawn()
+	if transition == &"death": _play_replica_death()
+	if transition == &"respawn": _play_replica_respawn()
 	if state.has("max_health"):
 		var max_value: Variant = state["max_health"]
 		if max_value is float or max_value is int:
@@ -395,19 +400,15 @@ func set_extracted(enabled: bool) -> void:
 		$AnimatedSprite2D.visible = not is_dead
 		$WeaponController.refresh_equipped_weapon()
 
+## 返回远端死亡与复活表现次数，供回归测试检查不会重复播放。
 func get_replica_presentation_counts() -> Dictionary:
-	return {
-		"death": _replica_death_plays,
-		"respawn": _replica_respawn_plays,
-	}
+	return _replica_life.get_counts()
 
+## 重置远端角色的暂时受击与死亡表现，准备接收新生命状态。
 func _reset_replica_presentation() -> void:
-	_replica_initialized = false
-	_replica_life_id = 0
-	_replica_dead = false
-	_replica_death_plays = 0
-	_replica_respawn_plays = 0
+	_replica_life.reset()
 
+## 只播放一次远端死亡视觉，不让客户端再次生成权威掉落。
 func _play_replica_death() -> void:
 	_lifecycle.dead = true
 	_motor.reset_state()
@@ -427,55 +428,25 @@ func _play_replica_death() -> void:
 	$WeaponController.suspend()
 	_item_input.reset_state()
 	_health_items.cancel_use()
-	_replica_death_plays += 1
 	character_died.emit()
 	respawn_countdown_changed.emit(respawn_time_left)
 
+## 同步远端复活外观与状态，不自行裁决复活时机。
 func _play_replica_respawn() -> void:
 	_apply_respawn_presentation(_spawn_position_for_replica())
-	_replica_dead = false
-	_replica_respawn_plays += 1
 	respawned.emit()
 
+## 读取可用于远端复活表现的出生位置，并提供合理回退值。
 func _spawn_position_for_replica() -> Vector2:
 	if global_position.is_finite():
 		return global_position
 	return spawn_position
 
+## 按权威物品记录更新背包与道具表现。
 func apply_authoritative_items(records: Array) -> void:
-	var normalized: Array = []
-	for record_variant: Variant in records:
-		if record_variant is Dictionary:
-			normalized.append(record_variant)
-	normalized.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a.get("item_id", 0)) < int(b.get("item_id", 0)))
-	var signature := JSON.stringify(normalized)
-	if signature == _authority_item_signature:
-		return
-	_authority_item_signature = signature
-	_health_items.cancel_use()
-	for item in _health_items.items:
-		if item != null: item.holder = null
-	_health_items.items.clear()
-	for record: Dictionary in normalized:
-		var item_type := String(record.get("type", ""))
-		var capacity := float(record.get("capacity", 0.0))
-		var remaining := float(record.get("remaining", 0.0))
-		var data: RefCounted
-		if item_type == "health":
-			data = HealthData.new(capacity)
-		elif item_type == "jump":
-			data = JumpData.new()
-		else:
-			continue
-		data.item_id = int(record.get("item_id", 0))
-		data.revision = int(record.get("revision", 0))
-		if is_finite(capacity) and capacity > 0.0:
-			data.capacity = capacity
-		data.remaining = clampf(remaining, 0.0, capacity if capacity > 0.0 else data.capacity)
-		_health_items.add_item(data)
-	_health_items.changed.emit()
+	_inventory_replica.apply(records, _health_items)
 
+## 响应复活模块的请求，把角色移到权威或离线流程给出的位置。
 func _on_respawn_requested(at_position: Vector2) -> void:
 	_apply_respawn_presentation(at_position)
 	respawned.emit()
@@ -484,6 +455,7 @@ func _on_respawn_requested(at_position: Vector2) -> void:
 ## drops/respawn; the offline lifecycle and the network presenter both call it.
 func _apply_respawn_presentation(at_position: Vector2) -> void:
 	$Timer.stop()
+	_receiver.reset_cell_invincibility()
 	global_position = at_position
 	velocity = Vector2.ZERO
 	# Respawn restores starting health; maximum capacity remains available for upgrades.
@@ -506,9 +478,11 @@ func _apply_respawn_presentation(at_position: Vector2) -> void:
 	$WeaponController.reset_after_respawn()
 
 
+## 兼容场景计时器信号，委托复活模块处理倒计时结束。
 func _on_respawn_timer_timeout() -> void:
 	respawn(spawn_position)
 		
+## 本地或权威端推进角色物理与输入；远端副本只接受快照表现。
 func _physics_process(delta: float) -> void:
 	if is_dead or _extracted or not is_locally_controlled:
 		return
@@ -545,6 +519,7 @@ func _physics_process(delta: float) -> void:
 	if not is_dead: move_and_slide()
 
 
+## 处理角色场景内的兼容计时器事件。
 func _on_timer_timeout() -> void:
 	if not is_dead:
 		hitable = true

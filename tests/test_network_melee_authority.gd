@@ -1,3 +1,5 @@
+## 近战与物品权威：验证剑、格挡、死亡复活、物品竞争和生命轮次。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 # Ticket 04 authority seam: sword action identity/life idempotency, host-owned
@@ -10,28 +12,34 @@ const CombatReplica = preload("res://scene/script/network/combat_replica.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 创建位于指定位置的测试角色。
 func actor_at(position: Vector2):
 	var actor = Actor.new()
 	actor.position = position
 	root.add_child(actor)
 	return actor
 
+## 构造挥剑意图，附带动作 ID 供去重验证。
 func sword(direction: Vector2, action_id: int, extra: Dictionary = {}) -> Dictionary:
 	var command := {"type": "sword", "direction": direction, "action_id": action_id}
 	command.merge(extra)
 	return command
 
+## 构造格挡开关和方向意图。
 func guard(enabled: bool, direction: Vector2 = Vector2.ZERO) -> Dictionary:
 	return {"type": "guard", "enabled": enabled, "direction": direction}
 
+## 按事件类型筛选权威事件。
 func events_of(state: Dictionary, type: String, key: String = "events") -> Array:
 	var result: Array = []
 	for event in state.get(key, []):
@@ -39,15 +47,19 @@ func events_of(state: Dictionary, type: String, key: String = "events") -> Array
 			result.append(event)
 	return result
 
+## 筛选近战领域产生的事件。
 func melee_events(state: Dictionary, type: String) -> Array:
 	return events_of(state, type, "melee_events")
 
+## 推进指定数量的权威帧以测试时间规则。
 func step_ticks(authority, count: int) -> void:
 	for index in range(count):
 		authority.step()
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证剑、格挡、死亡复活、物品竞争和生命轮次。
 func run() -> void:
 	await test_sword_validation_identity_and_dedupe()
+	await test_pvp_cell_break_and_guard_cost()
 	await test_sword_incremental_sweep()
 	await test_sword_range_arc_and_wall()
 	await test_guard_direction_and_block_cost()
@@ -62,6 +74,7 @@ func run() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 验证剑击方向、身份和动作 ID 去重。
 func test_sword_validation_identity_and_dedupe() -> void:
 	var a = Authority.new()
 	var attacker = actor_at(Vector2.ZERO)
@@ -79,7 +92,7 @@ func test_sword_validation_identity_and_dedupe() -> void:
 	check(a.submit_command(&"attacker", forged, 4), "A valid sword swing is accepted despite forged claims")
 	check(not a.submit_command(&"attacker", sword(Vector2.RIGHT, 10), 5), "Duplicate action id is rejected before resolution")
 	step_ticks(a, 4)
-	check(target.real_hp == 148.0, "Sword deals the existing two damage once")
+	check(target.real_hp == 145.0, "Sword deals the configured five damage once")
 	check(attacker.real_hp == 150.0, "Forged target identity cannot damage the attacker")
 	var hits := melee_events(a.get_combat_state(), "sword_hit")
 	check(hits.size() == 1, "One accepted action emits one sword hit")
@@ -89,17 +102,42 @@ func test_sword_validation_identity_and_dedupe() -> void:
 		check(int(hits[0].get("target_life_id", 0)) == 1, "Hit carries the target life id")
 	check(not a.submit_command(&"attacker", sword(Vector2.RIGHT, 10), 6), "Delayed duplicate action id is still rejected")
 	step_ticks(a, 4)
-	check(target.real_hp == 148.0, "Delayed duplicate cannot damage the same life twice")
+	check(target.real_hp == 145.0, "Delayed duplicate cannot damage the same life twice")
 	check(not a.submit_command(&"attacker", sword(Vector2.RIGHT, 11), 7), "Cooldown rejects a new sword action immediately")
 	step_ticks(a, 16)
 	check(a.submit_command(&"attacker", sword(Vector2.RIGHT, 12), 8), "Sword is accepted again after authoritative cooldown")
 	step_ticks(a, 4)
-	check(target.real_hp == 146.0, "Second legal action damages once")
+	check(target.real_hp == 140.0, "Second legal action damages once")
 	attacker.force_dead()
 	check(not a.submit_command(&"attacker", sword(Vector2.RIGHT, 13), 9), "Dead attacker cannot swing")
 	attacker.free()
 	target.free()
 
+## A protected player can still spend guard meter on a subsequent melee block.
+func test_pvp_cell_break_and_guard_cost() -> void:
+	var authority = Authority.new()
+	var attacker = actor_at(Vector2.ZERO)
+	var target = actor_at(Vector2(24, 0))
+	attacker.add_to_group("player")
+	target.add_to_group("player")
+	target.receiver.cell_break_invincibility_time = 2.0
+	authority.register_player(&"attacker", attacker)
+	authority.register_player(&"target", target)
+	await physics_frame
+	authority.submit_command(&"attacker", sword(Vector2.RIGHT, 1), 1)
+	step_ticks(authority, 4)
+	check(target.real_hp == 120.0 and target.receiver.is_cell_invincible(),
+		"Host PvP sword removes one cell and starts protection")
+	authority.submit_command(&"target", guard(true, Vector2.LEFT), 1)
+	step_ticks(authority, 16)
+	var guard_before: float = float(authority.get_guard_state(&"target").value)
+	authority.submit_command(&"attacker", sword(Vector2.RIGHT, 2), 2)
+	step_ticks(authority, 4)
+	check(target.real_hp == 120.0 and float(authority.get_guard_state(&"target").value) < guard_before - 19.0,
+		"Host guard still charges for a blocked sword while health is protected")
+	attacker.free(); target.free()
+
+## 验证挥剑分帧扫过而非瞬间覆盖整个扇形。
 func test_sword_incremental_sweep() -> void:
 	var a = Authority.new()
 	var attacker = actor_at(Vector2.ZERO)
@@ -114,9 +152,9 @@ func test_sword_incremental_sweep() -> void:
 	step_ticks(a, 2)
 	check(side.real_hp == 150.0, "Side target waits until the blade reaches its sector")
 	step_ticks(a, 1)
-	check(side.real_hp == 148.0, "Sweep hits a target in a later angular sector")
+	check(side.real_hp == 145.0, "Sweep hits a target in a later angular sector")
 	step_ticks(a, 4)
-	check(side.real_hp == 148.0, "A later sector cannot hit the same target life twice")
+	check(side.real_hp == 145.0, "A later sector cannot hit the same target life twice")
 	check(melee_events(a.get_combat_state(), "sword_hit").size() == 1, "One swept target life emits exactly one hit")
 	attacker.free(); side.free()
 
@@ -132,7 +170,7 @@ func test_sword_incremental_sweep() -> void:
 	late.global_position = Vector2(18, 18)
 	await physics_frame
 	step_ticks(b, 2)
-	check(late.real_hp == 148.0, "A target entering a later swept sector can be hit")
+	check(late.real_hp == 145.0, "A target entering a later swept sector can be hit")
 	late_attacker.free(); late.free()
 
 	var c = Authority.new()
@@ -151,6 +189,7 @@ func test_sword_incremental_sweep() -> void:
 	check(int(state.get("pending_swords", -1)) == 0, "Cancelled old-life action is removed from the sweep queue")
 	doomed_attacker.free(); target.free()
 
+## 验证距离、角度与墙体遮挡。
 func test_sword_range_arc_and_wall() -> void:
 	var a = Authority.new()
 	var attacker = actor_at(Vector2.ZERO)
@@ -166,7 +205,7 @@ func test_sword_range_arc_and_wall() -> void:
 	await physics_frame
 	check(a.submit_command(&"attacker", sword(Vector2.RIGHT, 20), 1), "Range/arc fixture swing is accepted")
 	step_ticks(a, 4)
-	check(near.real_hp == 148.0, "Sword hits a target inside range and the front arc")
+	check(near.real_hp == 145.0, "Sword hits a target inside range and the front arc")
 	check(behind.real_hp == 150.0, "Sword ignores a target behind the arc")
 	check(outside_arc.real_hp == 150.0, "Sword ignores a target outside the 120 degree arc")
 	check(distant.real_hp == 150.0, "Sword ignores a target beyond 36 units")
@@ -192,6 +231,7 @@ func test_sword_range_arc_and_wall() -> void:
 	check(walled_target.real_hp == 150.0, "Sword cannot hit through world geometry")
 	walled_attacker.free(); walled_target.free(); wall.free()
 
+## 验证格挡朝向与命中时消耗。
 func test_guard_direction_and_block_cost() -> void:
 	var a = Authority.new()
 	var attacker = actor_at(Vector2.ZERO)
@@ -216,10 +256,11 @@ func test_guard_direction_and_block_cost() -> void:
 	step_ticks(a, 16)
 	check(a.submit_command(&"attacker", sword(Vector2.RIGHT, 41), 4), "Second swing is accepted after cooldown")
 	step_ticks(a, 4)
-	check(target.real_hp == 148.0, "Attack from outside the allowed guard arc deals damage")
+	check(target.real_hp == 145.0, "Attack from outside the allowed guard arc deals damage")
 	check(bool(a.get_guard_state(&"target").get("is_guarding", false)), "Guard remains raised but does not absorb a rear attack")
 	attacker.free(); target.free()
 
+## 验证蓝条耗尽后必须回满才能重新格挡。
 func test_guard_exhaustion_lock_and_recovery() -> void:
 	var a = Authority.new()
 	var player = actor_at(Vector2.ZERO)
@@ -248,6 +289,7 @@ func test_guard_exhaustion_lock_and_recovery() -> void:
 	check(bool(a.get_guard_state(&"player").get("is_guarding", false)), "Guard unlocks only after the meter is completely full")
 	player.free()
 
+## 验证攻击可以取消格挡。
 func test_attack_cancels_guard() -> void:
 	var a = Authority.new()
 	var player = actor_at(Vector2.ZERO)
@@ -267,6 +309,7 @@ func test_attack_cancels_guard() -> void:
 	check(bool(a.get_guard_state(&"player").get("is_guarding", false)), "New guard request raises guard after recovery")
 	player.free(); dummy.free()
 
+## 验证霰弹伤害采用房主格挡状态。
 func test_shotgun_uses_authoritative_guard() -> void:
 	var a = Authority.new()
 	var shooter = actor_at(Vector2.ZERO)
@@ -279,7 +322,7 @@ func test_shotgun_uses_authoritative_guard() -> void:
 	step_ticks(a, 8)
 	check(target.real_hp == 150.0, "Authoritative shotgun pellets are blocked by the host-owned guard")
 	var state: Dictionary = a.get_guard_state(&"target")
-	check(bool(state.get("exhausted", false)) and float(state.get("value", -1.0)) < 1.0, "Five blocked pellets spend five twenty-point blocks and exhaust guard")
+	check(not bool(state.get("exhausted", true)) and absf(float(state.get("value", -1.0)) - 79.0) < 2.0, "Five blocked pellets each cost four points; one shot costs about twenty")
 	var blocked_events := events_of(a.get_combat_state(), "guard_blocked")
 	check(blocked_events.size() == 5, "Each authoritative pellet makes its own guard decision")
 	# Wrong direction: the same shot must damage. Free the first pair so the new
@@ -298,6 +341,7 @@ func test_shotgun_uses_authoritative_guard() -> void:
 	check(float(b.get_guard_state(&"target").get("value", 0.0)) > 95.0, "Rear attacks do not spend guard")
 	shooter2.free(); target2.free()
 
+## 验证死亡复活刷新状态并废弃旧生命输入。
 func test_death_respawn_and_life_rollover() -> void:
 	var a = Authority.new()
 	var attacker = actor_at(Vector2.ZERO)
@@ -363,6 +407,7 @@ func test_death_respawn_and_life_rollover() -> void:
 	check(target.real_hp == hp_before, "Delayed old-life action cannot damage the respawned life")
 	attacker.free(); target.free()
 
+## 验证物品检查点、死亡掉落与多人拾取竞争。
 func test_items_checkpoint_drop_and_pickup_race() -> void:
 	var a = Authority.new()
 	var first = actor_at(Vector2.ZERO)
@@ -389,7 +434,7 @@ func test_items_checkpoint_drop_and_pickup_race() -> void:
 	# Death drops both items exactly once.
 	dying.health_component.set_current(2.0)
 	a.submit_command(&"second", sword(Vector2.LEFT, 70), 1)
-	# second at 24 swings left at dying at 12 (distance 12) for lethal two damage.
+	# Second at 24 swings left at dying at 12 (distance 12) for a lethal sword hit.
 	step_ticks(a, 4)
 	check(dying.is_dead, "Pickup-race fixture kills the item owner")
 	step_ticks(a, 8)
@@ -410,6 +455,7 @@ func test_items_checkpoint_drop_and_pickup_race() -> void:
 	check(String(a.get_item_state().get("items", {}).get(str(jump_id), {}).get("owner", "")) == "", "Other dropped items keep their own ownership")
 	first.free(); second.free(); dying.free()
 
+## 验证回血物品两种使用方式及一次跳跃道具重放。
 func test_item_use_two_health_modes_and_jump_replay() -> void:
 	var a = Authority.new()
 	var player = load("res://scene/maincharac.tscn").instantiate()
@@ -484,6 +530,7 @@ func test_item_use_two_health_modes_and_jump_replay() -> void:
 	check(player.get_motor().extra_air_jumps == 1, "Replayed jump command cannot stack the bonus")
 	player.free(); other.free()
 
+## 验证通用物品槽、地面状态和修订号并发保护。
 func test_item_slots_world_state_and_revision_cas() -> void:
 	var a = Authority.new()
 	var owner = actor_at(Vector2.ZERO)
@@ -563,6 +610,7 @@ func test_item_slots_world_state_and_revision_cas() -> void:
 	check(final.get("items", {}).size() == 6, "Pickup race never duplicates item records")
 	owner.free(); full.free(); third.free(); fourth.free()
 
+## 验证武器伤害不错误复用接触伤害无敌时间。
 func test_weapon_damage_ignores_contact_invincibility_fields() -> void:
 	var a = Authority.new()
 	var attacker = actor_at(Vector2.ZERO)
@@ -575,6 +623,6 @@ func test_weapon_damage_ignores_contact_invincibility_fields() -> void:
 	target.contact_invincibility_time = 3.0
 	check(a.submit_command(&"attacker", sword(Vector2.RIGHT, 80), 1), "Sword command is accepted against a contact-invincible actor")
 	step_ticks(a, 4)
-	check(target.real_hp == 148.0, "Weapon damage is not gated by contact-only invincibility")
+	check(target.real_hp == 145.0, "Weapon damage is not gated by contact-only invincibility")
 	check(not target.hitable and target.hitcooltimer == 3.0, "Weapon damage does not start or consume contact invincibility")
 	attacker.free(); target.free()

@@ -1,5 +1,6 @@
 class_name ClientMotionView
 extends RefCounted
+const RemotePolicy = preload("res://scene/script/network/remote_sample_policy.gd")
 
 ## Ticket 02B2B client presentation seam. It owns two visual-only concerns:
 ##
@@ -44,9 +45,6 @@ const FALLBACK_REMOTE_LAG: String = "remote_lag"
 ## be replayed safely: the transport may have dropped it. Presentation falls
 ## back to the authoritative checkpoint instead of drifting forever.
 const MAX_INPUT_AGE_TICKS: int = 60
-const FALLBACK_REMOTE_TELEPORT: String = "remote_teleport"
-const FALLBACK_REMOTE_LIFE_STATE: String = "remote_life_state"
-const FALLBACK_REMOTE_REVISION: String = "remote_revision_regressed"
 
 var _active: bool = false
 var _match_epoch: int = 0
@@ -82,6 +80,7 @@ var _remote_newest_tick: int = -1
 var _remote_has_clock: bool = false
 var _remote_snap_total: int = 0
 
+## 为新比赛 epoch 初始化客户端表现缓存；此对象不裁决游戏规则。
 func configure(match_epoch: int) -> void:
 	_match_epoch = match_epoch
 	_active = true
@@ -115,6 +114,7 @@ func configure(match_epoch: int) -> void:
 	_remote_has_clock = false
 	_remote_snap_total = 0
 
+## 会话结束时停止预测并清空远端样本，避免旧画面留在新房间。
 func deactivate(reason: String = "deactivated") -> void:
 	if not _active:
 		return
@@ -141,12 +141,15 @@ func deactivate(reason: String = "deactivated") -> void:
 	_remote_has_clock = false
 	_last_fallback_reason = reason
 
+## 报告此表现对象是否仍在当前会话中工作。
 func is_active() -> bool:
 	return _active
 
+## 报告本地玩家是否已有可用的权威基线。
 func is_ready() -> bool:
 	return _active and _local_ready
 
+## 指定本机稳定玩家 ID，切换时清除上一玩家的预测检查点。
 func set_local_player(player_id: StringName) -> void:
 	if player_id == &"":
 		return
@@ -164,9 +167,11 @@ func set_local_player(player_id: StringName) -> void:
 	_pending_inputs.clear()
 	_local_direction = Vector2.ZERO
 
+## 返回当前用于预测的本地玩家 ID。
 func get_local_player_id() -> StringName:
 	return _local_player_id
 
+## 返回绑定的比赛 epoch，用于拒绝跨局快照。
 func get_match_epoch() -> int:
 	return _match_epoch
 
@@ -178,6 +183,7 @@ func set_movement_speed(speed: float) -> bool:
 	_movement_speed = speed
 	return true
 
+## 读取与角色运动规则一致的预测速度。
 func get_movement_speed() -> float:
 	return _movement_speed
 
@@ -314,6 +320,7 @@ func tick(delta: float) -> void:
 	_advance_local(maxf(delta, 0.0))
 	_advance_remote(maxf(delta, 0.0))
 
+## 测试用入口：人为偏移预测位置，检验权威纠正路径。
 func inject_prediction_error(offset: Vector2) -> bool:
 	if not _active or not _local_ready or not _local_alive:
 		return false
@@ -324,6 +331,7 @@ func inject_prediction_error(offset: Vector2) -> bool:
 	_injected_errors += 1
 	return true
 
+## 返回所有玩家的当前显示状态副本。
 func get_render_states() -> Dictionary:
 	var result: Dictionary = {}
 	if not _active:
@@ -341,6 +349,7 @@ func get_render_states() -> Dictionary:
 			result[String(key)] = (state_variant as Dictionary).duplicate(true)
 	return result
 
+## 按玩家 ID 读取本地或远端的显示状态。
 func get_render_state(player_id: StringName) -> Dictionary:
 	var states: Dictionary = get_render_states()
 	var key := String(player_id)
@@ -349,6 +358,7 @@ func get_render_state(player_id: StringName) -> Dictionary:
 	var state: Dictionary = states[key]
 	return state
 
+## 读取当前屏幕应呈现的位置，而不是权威碰撞位置。
 func get_render_position(player_id: StringName) -> Vector2:
 	var state := get_render_state(player_id)
 	if state.is_empty():
@@ -356,9 +366,11 @@ func get_render_position(player_id: StringName) -> Vector2:
 	var position: Variant = state.get("position", Vector2.ZERO)
 	return position if position is Vector2 else Vector2.ZERO
 
+## 统计尚未被权威确认的本地输入数。
 func get_pending_input_count() -> int:
 	return _pending_inputs.size()
 
+## 返回预测位置、确认序列和纠正指标，供诊断或测试。
 func get_local_prediction() -> Dictionary:
 	return {
 		"ready": _local_ready,
@@ -382,12 +394,14 @@ func get_local_prediction() -> Dictionary:
 		"last_reconcile": _last_reconcile.duplicate(true),
 	}
 
+## 读取指定远端玩家缓冲的快照样本数。
 func get_remote_sample_count(player_id: StringName) -> int:
 	var key := String(player_id)
 	if not _remote_samples.has(key):
 		return 0
 	return (_remote_samples[key] as Array).size()
 
+## 读取远端玩家当前插值后的显示状态。
 func get_remote_render_state(player_id: StringName) -> Dictionary:
 	var key := String(player_id)
 	if not _remote_render_states.has(key):
@@ -395,6 +409,7 @@ func get_remote_render_state(player_id: StringName) -> Dictionary:
 	var state: Dictionary = _remote_render_states[key]
 	return state.duplicate(true)
 
+## 返回落后权威时钟的远端显示 tick。
 func get_remote_render_tick() -> float:
 	return _remote_render_tick
 
@@ -403,18 +418,23 @@ func get_remote_render_tick() -> float:
 func set_remote_render_tick(tick: float) -> void:
 	_remote_render_tick = tick
 
+## 统计真正用两帧样本插值的画面帧数。
 func get_remote_interpolated_frame_count(player_id: StringName) -> int:
 	return int(_remote_interpolated_frames.get(String(player_id), 0))
 
+## 统计因重复或倒退 tick 被拒绝的远端快照。
 func get_remote_rejected_count(player_id: StringName) -> int:
 	return int(_remote_rejected.get(String(player_id), 0))
 
+## 统计该远端角色发生传送、复活等硬切换次数。
 func get_remote_snap_event_count(player_id: StringName) -> int:
 	return int(_remote_snap_events.get(String(player_id), 0))
 
+## 给调试界面说明最近一次远端硬切换原因。
 func get_remote_fallback_reason(player_id: StringName) -> String:
 	return String(_remote_fallback_reasons.get(String(player_id), ""))
 
+## 返回所有远端角色的硬切换总次数。
 func get_remote_snap_total() -> int:
 	return _remote_snap_total
 
@@ -431,6 +451,7 @@ func clear_prediction(reason: String) -> void:
 	_fallbacks += 1
 	_last_fallback_reason = reason
 
+## 丢弃本地基线、待确认输入和显示位置，等待新检查点。
 func _reset_local_checkpoint() -> void:
 	_local_ready = false
 	_local_alive = true
@@ -468,6 +489,7 @@ func _prune_absent_remotes(seen: Dictionary) -> void:
 		_remote_samples.erase(key)
 		_remote_render_states.erase(key)
 
+## 首次安装权威位置并清空旧输入；后续预测从此检查点开始。
 func _install_local_baseline(state: Dictionary, tick: int) -> void:
 	var position_variant: Variant = _state_position(state)
 	if position_variant == null:
@@ -494,6 +516,7 @@ func _install_local_baseline(state: Dictionary, tick: int) -> void:
 		"fallback": "baseline",
 	}
 
+## 用权威位置和 ack 重放未确认输入；死亡、传送或误差过大时直接归位。
 func _reconcile_local(state: Dictionary, tick: int) -> void:
 	var position_variant: Variant = _state_position(state)
 	if position_variant == null:
@@ -571,6 +594,7 @@ func _reconcile_local(state: Dictionary, tick: int) -> void:
 		_corrections += 1
 		_record_reconcile(tick, ack, pending_before, _pending_inputs.size(), error, "")
 
+## 保存最近一次纠正的 tick、ack、误差及回退原因供诊断。
 func _record_reconcile(tick: int, ack: int, pending_before: int, pending_after: int, error: float, fallback: String) -> void:
 	_last_reconcile = {
 		"tick": tick,
@@ -581,6 +605,7 @@ func _record_reconcile(tick: int, ack: int, pending_before: int, pending_after: 
 		"fallback": fallback,
 	}
 
+## 从待重放队列移除服务器已确认的输入序列。
 func _drop_acknowledged(ack: int) -> void:
 	var kept: Array = []
 	for pending_variant: Variant in _pending_inputs:
@@ -589,6 +614,7 @@ func _drop_acknowledged(ack: int) -> void:
 			kept.append(pending)
 	_pending_inputs = kept
 
+## 发现长期未确认输入时触发权威回退，避免永久漂移。
 func _has_expired_inputs(tick: int) -> bool:
 	if _pending_inputs.is_empty():
 		return false
@@ -598,6 +624,7 @@ func _has_expired_inputs(tick: int) -> bool:
 		return false
 	return tick - recorded_tick > MAX_INPUT_AGE_TICKS
 
+## 提取待确认序列号，供测试和诊断检查顺序。
 func _pending_sequences() -> Array:
 	var result: Array = []
 	for pending_variant: Variant in _pending_inputs:
@@ -605,6 +632,7 @@ func _pending_sequences() -> Array:
 		result.append(int(pending.get("sequence", -1)))
 	return result
 
+## 按固定 60 Hz 小步推进本地预测，限制单帧补算步数。
 func _advance_local(delta: float) -> void:
 	if _local_ready and _local_alive:
 		_local_step_accumulator += delta
@@ -619,6 +647,7 @@ func _advance_local(delta: float) -> void:
 			_local_step_accumulator = 0.0
 	_smooth_local_render(delta)
 
+## 把可见位置平滑拉向预测位置，并限制每秒最大纠正速度。
 func _smooth_local_render(delta: float) -> void:
 	var difference := _local_sim_position - _local_render_position
 	var distance := difference.length()
@@ -636,6 +665,7 @@ func _smooth_local_render(delta: float) -> void:
 	if _local_render_position.distance_to(_local_sim_position) <= SNAP_EPSILON:
 		_local_render_position = _local_sim_position
 
+## 验证递增 tick 并缓冲远端样本；传送或生命切换时清空旧插值轨迹。
 func _push_remote_sample(player_id: StringName, state: Dictionary, tick: int, force: bool) -> bool:
 	var key := String(player_id)
 	var position_variant: Variant = _state_position(state)
@@ -654,13 +684,7 @@ func _push_remote_sample(player_id: StringName, state: Dictionary, tick: int, fo
 		if tick <= last_tick:
 			_remote_rejected[key] = int(_remote_rejected.get(key, 0)) + 1
 			return false
-		var last_position: Variant = last.get("position", Vector2.ZERO)
-		if last_position is Vector2 and position.distance_to(last_position) > TELEPORT_THRESHOLD:
-			discontinuity = FALLBACK_REMOTE_TELEPORT
-		elif bool(last.get("dead", false)) != bool(state.get("dead", false)):
-			discontinuity = FALLBACK_REMOTE_LIFE_STATE
-		elif state.has("revision") and int(state.get("revision", -1)) < int(last.get("revision", -1)):
-			discontinuity = FALLBACK_REMOTE_REVISION
+		discontinuity = RemotePolicy.discontinuity(last, state, position)
 		if discontinuity != "":
 			samples.clear()
 			_remote_snap_events[key] = int(_remote_snap_events.get(key, 0)) + 1
@@ -684,6 +708,7 @@ func _push_remote_sample(player_id: StringName, state: Dictionary, tick: int, fo
 		_remote_render_states[key] = immediate
 	return true
 
+## 推进延迟显示时钟，为每个远端玩家采样插值状态。
 func _advance_remote(delta: float) -> void:
 	if not _remote_has_clock:
 		return
@@ -695,55 +720,14 @@ func _advance_remote(delta: float) -> void:
 			_remote_fallback_reasons[String(key_variant)] = FALLBACK_REMOTE_LAG
 	for key_variant: Variant in _remote_samples.keys():
 		var key := String(key_variant)
-		var sampled: Dictionary = _sample_remote(key, _remote_render_tick)
+		var sampled: Dictionary = RemotePolicy.sample(_remote_samples.get(key, []), _remote_render_tick)
 		if sampled.is_empty():
 			continue
 		_remote_render_states[key] = sampled
 		if bool(sampled.get("interpolated", false)):
 			_remote_interpolated_frames[key] = int(_remote_interpolated_frames.get(key, 0)) + 1
 
-func _sample_remote(key: String, render_tick: float) -> Dictionary:
-	var samples: Array = _remote_samples.get(key, [])
-	if samples.is_empty():
-		return {}
-	var first: Dictionary = samples[0]
-	var last: Dictionary = samples[samples.size() - 1]
-	if samples.size() == 1 or render_tick <= float(first.get("tick", 0)):
-		var only: Dictionary = first.duplicate(true)
-		only["interpolated"] = false
-		only["sample_count"] = samples.size()
-		return only
-	if render_tick >= float(last.get("tick", 0)):
-		var newest: Dictionary = last.duplicate(true)
-		newest["interpolated"] = false
-		newest["sample_count"] = samples.size()
-		return newest
-	for index in range(samples.size() - 1):
-		var a: Dictionary = samples[index]
-		var b: Dictionary = samples[index + 1]
-		var a_tick := int(a.get("tick", 0))
-		var b_tick := int(b.get("tick", 0))
-		if render_tick < float(a_tick) or render_tick > float(b_tick):
-			continue
-		var span := float(b_tick - a_tick)
-		var weight := 0.0 if span <= 0.0 else (render_tick - float(a_tick)) / span
-		weight = clampf(weight, 0.0, 1.0)
-		var a_position: Variant = a.get("position", Vector2.ZERO)
-		var b_position: Variant = b.get("position", Vector2.ZERO)
-		var a_velocity: Variant = a.get("velocity", Vector2.ZERO)
-		var b_velocity: Variant = b.get("velocity", Vector2.ZERO)
-		var sampled: Dictionary = b.duplicate(true)
-		sampled["position"] = (a_position as Vector2).lerp(b_position as Vector2, weight)
-		sampled["velocity"] = (a_velocity as Vector2).lerp(b_velocity as Vector2, weight)
-		sampled["dead"] = bool(a.get("dead", false))
-		sampled["interpolated"] = weight > 0.0 and weight < 1.0
-		sampled["sample_count"] = samples.size()
-		return sampled
-	var fallback: Dictionary = last.duplicate(true)
-	fallback["interpolated"] = false
-	fallback["sample_count"] = samples.size()
-	return fallback
-
+## 只接受有限的 Vector2 位置，拒绝不完整或非法快照。
 func _state_position(state: Dictionary) -> Variant:
 	var position: Variant = state.get("position", null)
 	if not (position is Vector2):
