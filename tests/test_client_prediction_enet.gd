@@ -1,3 +1,5 @@
+## 真实 ENet 双进程预测测试：比较房主与客户端的输入、快照和视觉收敛。
+
 extends SceneTree
 
 ## Ticket 02B2B real-ENet behavior test. Two actual Godot processes run the
@@ -36,18 +38,22 @@ var host_pid: int = -1
 var client_pid: int = -1
 var artifact_dir_abs: String = ""
 
+## SceneTree 测试入口：延迟执行主体，确保根节点和信号已可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一个可读断言；失败项加入列表并在结尾决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 汇总失败数，输出 RESULT，并以退出码通知测试运行器。
 func _finish() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 按用例顺序构造场景和依赖，执行本文件的所有检查。
 func _run() -> void:
 	print("TEST: client prediction, remote interpolation and authoritative correction over real ENet")
 	artifact_dir_abs = OS.get_temp_dir().path_join("pas-ticket02b2b-%d" % OS.get_process_id())
@@ -75,12 +81,14 @@ func _run() -> void:
 	_kill_children()
 	_finish()
 
+## 检查目标脚本公开接口是否包含指定方法。
 func _has_method(script: Script, method_name: String) -> bool:
 	for method: Dictionary in script.get_script_method_list():
 		if String(method.get("name", "")) == method_name:
 			return true
 	return false
 
+## 启动真实房主测试进程，并等待它报告监听端口。
 func _launch_and_wait_for_host() -> int:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -112,6 +120,7 @@ func _launch_and_wait_for_host() -> int:
 	check(int(ready.get("epoch", -1)) == MATCH_EPOCH, "Host readiness carries the match epoch")
 	return port
 
+## 使用房主端口启动客户端测试进程。
 func _launch_client(port: int) -> void:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -130,6 +139,7 @@ func _launch_client(port: int) -> void:
 	client_pid = OS.create_process(OS.get_executable_path(), args, false)
 	check(client_pid > 0, "Test fixture starts a real client Godot process")
 
+## 读取房主与客户端的结果文件，核查最终收敛和错误日志。
 func _collect_results() -> void:
 	if client_pid <= 0:
 		return
@@ -176,6 +186,7 @@ func _collect_results() -> void:
 	check(not client_log.contains("SCRIPT ERROR") and not client_log.contains("Parse Error"), "Client fixture log has no script or parse errors")
 	check(not host_log.contains("FAIL") and not client_log.contains("FAIL"), "Fixture logs contain no failed behavior")
 
+## 检查客户端预测在权威快照前后均保持可用。
 func _check_prediction(client_result: Dictionary) -> void:
 	check(bool(client_result.get("prediction_observable", false)), "Local input produced an observable prediction before any newer snapshot")
 	var probe: Dictionary = client_result.get("prediction_probe", {})
@@ -192,6 +203,7 @@ func _check_prediction(client_result: Dictionary) -> void:
 	check(not bool(client_result.get("client_has_authority", true)), "The client presentation path owns no MatchAuthority")
 	check(not bool(client_result.get("client_is_host_authority", true)), "The client bridge is not a host authority")
 
+## 检查远端角色插值结果与房主样本一致。
 func _check_remote_interpolation(client_result: Dictionary) -> void:
 	check(int(client_result.get("remote_min_samples", 0)) >= 2, "Remote player kept at least two ordered server-tick samples")
 	check(int(client_result.get("remote_interpolated_frames", 0)) >= 5, "Remote player rendered on interpolated frames between snapshots")
@@ -203,6 +215,7 @@ func _check_remote_interpolation(client_result: Dictionary) -> void:
 	var fallback := String(client_result.get("remote_fallback_reason", ""))
 	check(fallback.is_empty() or fallback.contains("remote_"), "Remote fallback state is explicit if it occurred")
 
+## 检查客户端预测误差在收到权威状态后收敛。
 func _check_correction(client_result: Dictionary) -> void:
 	check(bool(client_result.get("injection_accepted", false)), "The deliberate prediction error was injected through the presentation seam")
 	check(float(client_result.get("post_injection_error", 0.0)) > 5.0, "The injected error is observable in presentation space")
@@ -213,6 +226,7 @@ func _check_correction(client_result: Dictionary) -> void:
 	var prediction: Dictionary = client_result.get("client_prediction", {})
 	check(int(prediction.get("large_correction_count", 0)) == 0, "The small injected error used smooth correction rather than a hard snap")
 
+## 比较房主最终权威状态与客户端副本的身份、位置和生命，确认两端收敛。
 func _check_final_convergence(host_result: Dictionary, client_result: Dictionary) -> void:
 	var host_id := String(host_result.get("host_player_id", ""))
 	var remote_id := String(host_result.get("remote_player_id", ""))
@@ -238,6 +252,7 @@ func _check_final_convergence(host_result: Dictionary, client_result: Dictionary
 		var remote_state: Dictionary = players[remote_id]
 		check(int(remote_state.get("ack_sequence", -1)) >= 0, "Authoritative snapshot carries the per-player acknowledgement")
 
+## 逐项比较房主权威状态与客户端副本。
 func _check_state_matches(host_state: Dictionary, replica_state: Dictionary, label: String) -> void:
 	var host_position := _as_vector(host_state.get("position", {}))
 	var replica_position := _as_vector(replica_state.get("position", {}))
@@ -247,6 +262,7 @@ func _check_state_matches(host_state: Dictionary, replica_state: Dictionary, lab
 	check(host_velocity.distance_to(replica_velocity) <= VELOCITY_TOLERANCE, label + ": velocity")
 	check(bool(host_state.get("dead", false)) == bool(replica_state.get("dead", true)), label + ": alive/dead state")
 
+## 把序列化位置转换为 Vector2，便于比较双端状态。
 func _as_vector(value: Variant) -> Vector2:
 	if value is Vector2:
 		return value
@@ -254,6 +270,7 @@ func _as_vector(value: Variant) -> Vector2:
 		return Vector2(float(value.get("x", 0.0)), float(value.get("y", 0.0)))
 	return Vector2.ZERO
 
+## 让子进程完成清理与日志写入，避免读取半成品。
 func _give_processes_time_to_exit() -> void:
 	var deadline := Time.get_ticks_msec() + EXIT_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
@@ -266,11 +283,13 @@ func _give_processes_time_to_exit() -> void:
 		_kill_children()
 		await create_timer(0.25).timeout
 
+## 测试结束时回收尚未退出的房主和客户端进程。
 func _kill_children() -> void:
 	for pid in [host_pid, client_pid]:
 		if pid > 0 and OS.is_process_running(pid):
 			OS.kill(pid)
 
+## 查询子进程退出码，防止只看日志就误报成功。
 func _exit_code(pid: int) -> int:
 	if pid <= 0:
 		return -1
@@ -278,6 +297,7 @@ func _exit_code(pid: int) -> int:
 		return -2
 	return OS.get_process_exit_code(pid)
 
+## 轮询结果文件，直到进程写完、退出或达到超时。
 func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
@@ -288,6 +308,7 @@ func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 		await create_timer(0.05).timeout
 	return _read_json(path)
 
+## 读取并解析测试进程写出的 JSON 结果。
 func _read_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
@@ -298,11 +319,13 @@ func _read_json(path: String) -> Dictionary:
 	print("PARSE ERROR: ", path, " -> ", text)
 	return {}
 
+## 读取日志文本，供失败诊断使用。
 func _read_text(path: String) -> String:
 	if not FileAccess.file_exists(path):
 		return ""
 	return FileAccess.get_file_as_string(path)
 
+## 失败时打印日志末尾，保留关键错误而控制输出量。
 func _dump_log_tail(path: String) -> void:
 	var text := _read_text(path)
 	if text.is_empty():
@@ -314,9 +337,11 @@ func _dump_log_tail(path: String) -> void:
 	for index in range(first, lines.size()):
 		print(lines[index])
 
+## 在本次测试的临时目录下生成结果或日志路径。
 func _path(file_name: String) -> String:
 	return artifact_dir_abs.path_join(file_name)
 
+## 清理上一次运行的同名临时文件，避免读取旧结果。
 func _remove_if_present(path: String) -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)

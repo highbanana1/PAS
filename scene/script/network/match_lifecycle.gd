@@ -69,6 +69,7 @@ func record_join(player_id: StringName) -> bool:
 	_revision += 1
 	return true
 
+## 将成功撤离者记为胜利；已消耗名额由 step() 从星星状态重新统计。
 func record_extracted(player_id: StringName) -> bool:
 	var key := String(player_id)
 	if not _started or _ended or String(_participants.get(key, "")) != STATUS_ACTIVE:
@@ -135,6 +136,7 @@ func step(tick: int, extraction_state: Dictionary) -> bool:
 	_revision += 1
 	return true
 
+## 导出阶段、剩余时间、星星配额和个人结果的快照。
 func get_state() -> Dictionary:
 	var current_tick: int = maxi(_last_step_tick, _start_tick)
 	return {
@@ -157,12 +159,14 @@ func get_state() -> Dictionary:
 		"results": _results.duplicate(true),
 	}
 
+## 统计仍在场的参赛者，决定是否可因无人继续参赛而结束。
 func _active_count() -> int:
 	var count: int = 0
 	for status: Variant in _participants.values():
 		if String(status) == STATUS_ACTIVE: count += 1
 	return count
 
+## 将输入 ID 统一为可排序字符串，避免顺序差异影响开局状态。
 func _normalized_ids(values: Array) -> Array[String]:
 	var result: Array[String] = []
 	for value: Variant in values:

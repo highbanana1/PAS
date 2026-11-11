@@ -14,10 +14,12 @@ var _actor_ids: Dictionary = {}
 var _accumulator: float = 0.0
 var _next_id: int = 0
 
+## 初始化本地 MatchAuthority，使单机入口也可通过权威规则推进。
 func _ready() -> void:
 	if authority == null:
 		authority = MatchAuthorityScript.new()
 
+## 为本地角色分配稳定 ID 并注册到权威模块。
 func bind_actor(actor: Node, player_id: StringName = &"") -> StringName:
 	if not is_instance_valid(actor):
 		return &""
@@ -35,6 +37,7 @@ func bind_actor(actor: Node, player_id: StringName = &"") -> StringName:
 	_actor_ids[actor.get_instance_id()] = bound_id
 	return bound_id
 
+## 移除角色与 ID 的双向绑定，防止释放后仍收输入。
 func unbind_actor(actor: Node) -> bool:
 	if not is_instance_valid(actor):
 		return false
@@ -48,6 +51,7 @@ func unbind_actor(actor: Node) -> bool:
 		authority.unregister_player(bound_id)
 	return true
 
+## 按固定步进提交输入、推进权威并回写角色快照。
 func _physics_process(delta: float) -> void:
 	if authority == null:
 		return
@@ -58,6 +62,7 @@ func _physics_process(delta: float) -> void:
 		_accumulator -= MatchAuthorityScript.FIXED_STEP
 	_apply_snapshots()
 
+## 把本机操作转为命令，避免单机入口直接修改权威状态。
 func _submit_local_input() -> void:
 	for player_id: StringName in _bindings.keys():
 		var actor: Node = _bindings[player_id]
@@ -75,6 +80,7 @@ func _submit_local_input() -> void:
 		if Input.is_action_just_pressed("dash"):
 			authority.submit_command(player_id, {"type": &"dash", "direction": direction})
 
+## 将权威位置和状态应用回已绑定角色。
 func _apply_snapshots() -> void:
 	for player_id: StringName in _bindings.keys():
 		var actor: Node = _bindings[player_id]

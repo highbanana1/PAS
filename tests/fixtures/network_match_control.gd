@@ -1,3 +1,4 @@
+## 移动联机测试专用可靠 RPC 控制通道：协调目标 tick 和结束握手，不承载游戏命令。
 extends Node
 
 ## Fixture-only reliable control plane for the Ticket 02B1 two-process test.
@@ -14,19 +15,23 @@ const SERVER_PEER_ID: int = 1
 
 var log_path := ""
 
+## 房主可靠发送双方要对齐的目标 tick。
 func announce_target_tick(peer_id: int, tick: int) -> Error:
 	_log("sending reliable target tick %d to peer %d" % [tick, peer_id])
 	return rpc_id(peer_id, "_rpc_target_tick", tick)
 
+## 客户端报告其最终 tick 和结果已捕获。
 func report_client_done(tick: int) -> Error:
 	_log("sending reliable client-done tick %d to peer %d" % [tick, SERVER_PEER_ID])
 	return rpc_id(SERVER_PEER_ID, "_rpc_client_done", tick)
 
+## 房主确认客户端结果已收到，允许客户端退出。
 func acknowledge_finish(peer_id: int) -> Error:
 	_log("sending reliable finish acknowledgement to peer %d" % peer_id)
 	return rpc_id(peer_id, "_rpc_finish_ack")
 
 @rpc("authority", "call_remote", "reliable")
+## 客户端接收目标 tick 并通知本地测试流程。
 func _rpc_target_tick(tick: int) -> void:
 	var sender := int(multiplayer.get_remote_sender_id())
 	_log("received target tick %d from peer %d" % [tick, sender])
@@ -35,6 +40,7 @@ func _rpc_target_tick(tick: int) -> void:
 	target_tick_announced.emit(tick)
 
 @rpc("any_peer", "call_remote", "reliable")
+## 房主接收客户端完成通知。
 func _rpc_client_done(tick: int) -> void:
 	var sender := int(multiplayer.get_remote_sender_id())
 	_log("received client-done tick %d from peer %d" % [tick, sender])
@@ -43,6 +49,7 @@ func _rpc_client_done(tick: int) -> void:
 	client_done_received.emit(tick)
 
 @rpc("authority", "call_remote", "reliable")
+## 客户端接收房主的结束确认。
 func _rpc_finish_ack() -> void:
 	var sender := int(multiplayer.get_remote_sender_id())
 	_log("received finish acknowledgement from peer %d" % sender)
@@ -50,6 +57,7 @@ func _rpc_finish_ack() -> void:
 		return
 	finish_acknowledged.emit()
 
+## 向进程日志写入诊断消息，帮助定位异步失败步骤。
 func _log(message: String) -> void:
 	var line := "[%d] CONTROL %s (path=%s)" % [Time.get_ticks_msec(), message, String(get_path())]
 	print(line)

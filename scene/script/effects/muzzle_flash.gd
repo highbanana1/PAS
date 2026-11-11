@@ -1,3 +1,5 @@
+## 像素枪口火光：按开火方向短暂绘制火焰与粒子。
+
 extends Node2D
 ## One-shot cosmetic burst in world space; never reads input or deals damage.
 @export_range(0.02, 0.15, 0.005) var flash_duration: float = 0.07
@@ -9,6 +11,7 @@ var _sparks: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _shape_variant: int = 0
 
+## 节点进入场景树时取得子节点、连接信号并建立初始状态。
 func _ready() -> void:
 	add_to_group("muzzle_flash")
 	_rng.randomize()
@@ -18,10 +21,12 @@ func _ready() -> void:
 		_sparks.append({"origin": Vector2(_rng.randf_range(1.0, 3.0), _rng.randf_range(-0.5, 0.5)), "velocity": velocity, "life": _rng.randf_range(spark_lifetime * 0.6, spark_lifetime), "size": 1})
 	queue_redraw()
 
+## 把一次枪口火光放在指定世界位置并朝向射击方向。
 func play_at(origin: Vector2, direction: Vector2) -> void:
 	global_position = origin
 	global_rotation = direction.angle()
 
+## 每个渲染帧推进输入或视觉状态；不承担权威伤害结算。
 func _process(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0.0: return
 	_age += delta
@@ -30,6 +35,7 @@ func _process(delta: float) -> void:
 		return
 	queue_redraw()
 
+## 根据当前状态绘制像素效果；状态变化后需请求重绘。
 func _draw() -> void:
 	if _age < flash_duration:
 		_draw_flame()
@@ -45,6 +51,7 @@ func _draw() -> void:
 		var side: float = spark.size if _age < life * 0.7 else 1.0
 		draw_rect(Rect2(at, Vector2(side, side)), color)
 
+## 用少量对齐像素网格的色块绘制短促火焰。
 func _draw_flame() -> void:
 	var phase := _age / maxf(0.001, flash_duration)
 	var widths := [0, 1, 1, 0, 0]

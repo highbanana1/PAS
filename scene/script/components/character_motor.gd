@@ -1,3 +1,5 @@
+## 角色移动规则：在物理帧处理移动、跳跃、冲刺及额外空中跳跃。
+
 class_name CharacterMotor
 extends Node
 @export var speed: float = 150.0
@@ -15,21 +17,26 @@ var _jump_requested: bool = false
 var _dash_requested: bool = false
 var _requested_direction: Vector2
 
+## 绑定实际执行碰撞移动的 CharacterBody2D。
 func configure(owner_body: CharacterBody2D) -> void:
 	body = owner_body
 
+## 补充一次可消耗的空中跳跃机会。
 func grant_extra_air_jump() -> bool:
 	if not is_instance_valid(body) or body.get("is_dead") == true or extra_air_jumps > 0: return false
 	extra_air_jumps = 1
 	return true
 
+## 记录跳跃输入，交由物理帧判定是否能够起跳。
 func request_jump() -> void:
 	_jump_requested = true
 
+## 记录冲刺方向，交由移动规则在物理帧执行。
 func request_dash(direction: Vector2) -> void:
 	_dash_requested = true
 	_requested_direction = direction.normalized()
 
+## 推进一个时间步；按当前输入和状态更新规则。
 func tick(delta: float, move_input: Vector2) -> void:
 	if not is_instance_valid(body) or body.get("is_dead") == true:
 		_jump_requested = false
@@ -66,6 +73,7 @@ func tick(delta: float, move_input: Vector2) -> void:
 		dash_timer -= delta
 		if dash_timer <= 0.0: is_dashing = false
 
+## 清除临时状态并恢复初值，供复活或重新开局调用。
 func reset_state() -> void:
 	extra_air_jumps = 0
 	can_dash = true

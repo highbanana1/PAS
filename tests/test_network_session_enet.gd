@@ -1,3 +1,5 @@
+## ENet 会话契约：验证身份绑定、席位、命令校验和真实 RPC 传输。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 ## Ticket 02A real-ENet seam test. It launches two actual Godot processes: one
@@ -21,18 +23,22 @@ var host_pid: int = -1
 var client_pid: int = -1
 var artifact_dir_abs: String = ""
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 汇总断言、清理子进程并设置测试退出码。
 func _finish() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 依次建立场景与会话，执行本文件的网络断言。关键断言：验证身份绑定、席位、命令校验和真实 RPC 传输。
 func _run() -> void:
 	print("TEST: NetworkSession real ENet two-process seam")
 	artifact_dir_abs = OS.get_temp_dir().path_join("pas-ticket02-%d" % OS.get_process_id())
@@ -60,6 +66,7 @@ func _run() -> void:
 	_kill_children()
 	_finish()
 
+## 核对 16 席与额外拒绝握手槽的契约，避免把第 17 人误分配身份。
 func _check_capacity_contract(session_script: Script) -> void:
 	check(int(session_script.MAX_SEATS) == 16, "NetworkSession contract caps a room at 16 seats")
 	check(int(session_script.MAX_REMOTE_CLIENTS) == 15, "NetworkSession reserves one seat for the host")
@@ -88,6 +95,7 @@ func _check_capacity_contract(session_script: Script) -> void:
 	root.remove_child(session)
 	session.free()
 
+## 启动房主进程并等待其报告监听端口。
 func _launch_and_wait_for_host() -> int:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -119,6 +127,7 @@ func _launch_and_wait_for_host() -> int:
 	check(int(ready.get("epoch", -1)) == MATCH_EPOCH, "Host readiness carries the match epoch")
 	return port
 
+## 启动加入房间的客户端进程。
 func _launch_client(port: int) -> void:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -136,6 +145,7 @@ func _launch_client(port: int) -> void:
 	client_pid = OS.create_process(OS.get_executable_path(), args, false)
 	check(client_pid > 0, "Test fixture starts a real client Godot process")
 
+## 读取各子进程结果并比较房主与客户端状态。
 func _collect_results(port: int) -> void:
 	if client_pid <= 0:
 		return
@@ -226,6 +236,7 @@ func _collect_results(port: int) -> void:
 	check(host_log.contains("finish verified"), "Host fixture log preserves the verified finish handshake")
 	check(client_log.contains("reliable finish acknowledgement received"), "Client fixture log preserves the reliable finish acknowledgement")
 
+## 给子进程短暂退出时间，减少测试残留。
 func _give_processes_time_to_exit() -> void:
 	var deadline := Time.get_ticks_msec() + EXIT_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
@@ -238,11 +249,13 @@ func _give_processes_time_to_exit() -> void:
 		_kill_children()
 		await create_timer(0.25).timeout
 
+## 测试结束时终止仍存活的子进程。
 func _kill_children() -> void:
 	for pid in [host_pid, client_pid]:
 		if pid > 0 and OS.is_process_running(pid):
 			OS.kill(pid)
 
+## 读取子进程退出码以发现崩溃。
 func _exit_code(pid: int) -> int:
 	if pid <= 0:
 		return -1
@@ -250,6 +263,7 @@ func _exit_code(pid: int) -> int:
 		return -2
 	return OS.get_process_exit_code(pid)
 
+## 等待指定 JSON 输出或进程退出。
 func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
@@ -260,6 +274,7 @@ func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 		await create_timer(0.05).timeout
 	return _read_json(path)
 
+## 解析 JSON 文件并返回字典。
 func _read_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
@@ -270,11 +285,13 @@ func _read_json(path: String) -> Dictionary:
 	print("PARSE ERROR: ", path, " -> ", text)
 	return {}
 
+## 读取测试日志文本。
 func _read_text(path: String) -> String:
 	if not FileAccess.file_exists(path):
 		return ""
 	return FileAccess.get_file_as_string(path)
 
+## 失败时打印日志尾部以辅助定位。
 func _dump_log_tail(path: String) -> void:
 	var text := _read_text(path)
 	if text.is_empty():
@@ -286,13 +303,16 @@ func _dump_log_tail(path: String) -> void:
 	for index in range(first, lines.size()):
 		print(lines[index])
 
+## 构造该测试使用的临时文件路径。
 func _path(file_name: String) -> String:
 	return artifact_dir_abs.path_join(file_name)
 
+## 移除旧测试产物，避免污染本次结果。
 func _remove_if_present(path: String) -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
 
+## 找到指定类型的第一条权威命令。
 func _first_command(commands: Array, type: String) -> Variant:
 	for record: Variant in commands:
 		if record is Dictionary:
@@ -301,6 +321,7 @@ func _first_command(commands: Array, type: String) -> Variant:
 				return record
 	return null
 
+## 筛选指定类型的权威命令。
 func _commands_of_type(commands: Array, type: String) -> Array:
 	var result: Array = []
 	for record: Variant in commands:
@@ -310,6 +331,7 @@ func _commands_of_type(commands: Array, type: String) -> Array:
 				result.append(record)
 	return result
 
+## 确认样例命令已抵达房主。
 func _has_fixture_command(commands: Array) -> bool:
 	for record: Variant in commands:
 		if record is Dictionary:
@@ -318,6 +340,7 @@ func _has_fixture_command(commands: Array) -> bool:
 				return true
 	return false
 
+## 筛选指定生命轮次的命令。
 func _commands_with_life(commands: Array, life_id: int) -> Array:
 	var result: Array = []
 	for record: Variant in commands:
@@ -325,12 +348,14 @@ func _commands_with_life(commands: Array, life_id: int) -> Array:
 			result.append(record)
 	return result
 
+## 检查是否出现预期拒绝原因。
 func _has_rejection(rejections: Array, reason: String) -> bool:
 	for record: Variant in rejections:
 		if record is Dictionary and String(record.get("reason", "")) == reason:
 			return true
 	return false
 
+## 检查客户端是否收到预期命令确认。
 func _acks_contain(acks: Array, reason: String) -> bool:
 	for record: Variant in acks:
 		if record is Dictionary and String(record.get("reason", "")) == reason:

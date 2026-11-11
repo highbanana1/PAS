@@ -1,3 +1,5 @@
+## Ticket 04 真实输入测试：验证联网意图路径、远端表现去重与离线恢复。
+
 extends SceneTree
 
 # Ticket 04 real-Player seam: physical-style input must submit intents through a
@@ -37,20 +39,24 @@ class FakeBridge extends Node:
 
 var failures: Array[String] = []
 
+## SceneTree 测试入口：延迟执行主体，确保根节点和信号已可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 记录一个可读断言；失败项加入列表并在结尾决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 构造输入动作事件，按真实按键处理路径驱动测试。
 func action(name: String, pressed: bool = true) -> InputEventAction:
 	var event := InputEventAction.new()
 	event.action = name
 	event.pressed = pressed
 	return event
 
+## 在指定位置创建可测试的角色实例。
 func player_at(position: Vector2) -> Node2D:
 	var packed: Resource = load(PLAYER_SCENE)
 	if packed == null or not packed.has_method("instantiate"):
@@ -65,11 +71,13 @@ func player_at(position: Vector2) -> Node2D:
 	root.add_child(player)
 	return player
 
+## 释放测试生成的角色与会话节点，避免跨用例污染。
 func release_all() -> void:
 	for name in ["fire", "block", "item_use", "item_pickup",
 			"item_select_1", "item_select_2", "item_select_3"]:
 		Input.action_release(name)
 
+## 执行本文件的测试步骤，完成后输出结果并退出。
 func run() -> void:
 	await test_real_input_submits_intents_only()
 	await test_replica_presenter_dedupes_lifecycle()
@@ -78,6 +86,7 @@ func run() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 验证本地真实输入只提交意图，不直接决定联机命中或物品归属。
 func test_real_input_submits_intents_only() -> void:
 	release_all()
 	var bridge := FakeBridge.new()
@@ -208,6 +217,7 @@ func test_real_input_submits_intents_only() -> void:
 	bridge.free()
 	await process_frame
 
+## 验证重复快照不会重复播放死亡和复活表现。
 func test_replica_presenter_dedupes_lifecycle() -> void:
 	var player := player_at(Vector2.ZERO)
 	if player == null: return
@@ -273,6 +283,7 @@ func test_replica_presenter_dedupes_lifecycle() -> void:
 	player.free()
 	await process_frame
 
+## 验证解除会话绑定后角色恢复离线控制路径。
 func test_unbind_and_session_close_restore_offline() -> void:
 	var session = Session.new()
 	session.name = "RestoreSession"

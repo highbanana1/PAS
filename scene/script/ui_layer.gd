@@ -1,3 +1,5 @@
+## 界面入口：将当前角色生命状态映射到 HUD。
+
 extends CanvasLayer
 
 

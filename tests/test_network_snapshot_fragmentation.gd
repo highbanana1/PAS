@@ -1,3 +1,5 @@
+## 快照分片：验证 MTU 安全分片在完整收齐前不暴露部分世界状态。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const Session = preload("res://scene/script/network/network_session.gd")
@@ -7,13 +9,16 @@ const Actor = preload("res://tests/fixtures/network_combat_actor.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证 MTU 安全分片在完整收齐前不暴露部分世界状态。
 func run() -> void:
 	var session = Session.new()
 	root.add_child(session)

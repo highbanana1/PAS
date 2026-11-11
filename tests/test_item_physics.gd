@@ -1,13 +1,19 @@
+## 学习注释：本 SceneTree 测试验证地面物品重力与环境碰撞；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 创建环境碰撞体，检验物品只与环境发生物理碰撞。
 func obstacle(world: Node, y: float, layer: int) -> void:
 	var body := StaticBody2D.new(); body.position = Vector2(0,y); body.collision_layer = layer; body.collision_mask = 0
 	var shape := CollisionShape2D.new(); var rect := RectangleShape2D.new(); rect.size = Vector2(300,10)
 	shape.shape = rect; body.add_child(shape); world.add_child(body)
+## 组织地面物品重力与环境碰撞的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var world := Node2D.new(); root.add_child(world); current_scene = world
 	obstacle(world,50,2); obstacle(world,90,8); obstacle(world,180,1)

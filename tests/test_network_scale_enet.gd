@@ -1,3 +1,5 @@
+## 十六席规模：验证 16 名同时在线玩家的快照、战斗包及满房拒绝。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 ## Ticket 08 real localhost ENet load seam: sixteen occupied seats receive
@@ -8,19 +10,23 @@ var failures: Array[String] = []
 var pids: Array[int] = []
 var folder: String
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 读取子进程写出的 JSON 结果，供跨进程断言使用。
 func read(name: String) -> Dictionary:
 	var target := folder.path_join(name)
 	if not FileAccess.file_exists(target): return {}
 	var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(target))
 	return value if value is Dictionary else {}
 
+## 等待子进程结果文件，避免把启动延迟误判为失败。
 func wait_for(name: String, timeout_msec: int) -> bool:
 	var deadline := Time.get_ticks_msec() + timeout_msec
 	while Time.get_ticks_msec() < deadline:
@@ -28,6 +34,7 @@ func wait_for(name: String, timeout_msec: int) -> bool:
 		await create_timer(0.05).timeout
 	return not read(name).is_empty()
 
+## 启动一个独立 Godot 进程扮演指定网络角色。
 func launch(role: String, index: int = 0) -> void:
 	var label := role + ("_%02d" % index if role == "client" else "")
 	var pid := OS.create_process(OS.get_executable_path(), ["--headless", "--log-file",
@@ -36,6 +43,7 @@ func launch(role: String, index: int = 0) -> void:
 	pids.append(pid)
 	check(pid > 0, "Start real ENet " + label)
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证 16 名同时在线玩家的快照、战斗包及满房拒绝。
 func run() -> void:
 	var started := Time.get_ticks_msec()
 	folder = OS.get_temp_dir().path_join("pas-ticket08-scale-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])

@@ -1,3 +1,5 @@
+## 战斗界面：显示武器栏、道具栏与蓝色格挡条。
+
 extends CanvasLayer
 @export var selected_style: StyleBoxFlat
 @export var idle_style: StyleBoxFlat
@@ -12,11 +14,13 @@ var _controller: Node
 @onready var sword_slot: PanelContainer = %SwordSlot
 @onready var _bottom_bar: HBoxContainer = %BottomBar
 
+## 节点进入场景树时取得子节点、连接信号并建立初始状态。
 func _ready() -> void:
 	_setup_item_slots()
 	get_viewport().size_changed.connect(_resize_hotbar)
 	_resize_hotbar()
 
+## 按视口尺寸重新摆放屏幕边缘的武器与物品栏。
 func _resize_hotbar() -> void:
 	var width := clampf(roundf(get_viewport().get_visible_rect().size.x * 0.1), 56.0, 80.0)
 	var height := roundf(width * 0.875)
@@ -25,9 +29,11 @@ func _resize_hotbar() -> void:
 	_bottom_bar.offset_top = -20.0 - height - 18.0
 
 
+## 兼容玩家绑定入口，转交给角色绑定逻辑。
 func bind_player(player: Node2D) -> void:
 	bind_actor(player)
 
+## 绑定角色，订阅其状态并刷新界面或输入目标。
 func bind_actor(actor: Node2D) -> void:
 	unbind_actor()
 	if not is_instance_valid(actor) or actor.get("is_locally_controlled") == false or not actor.has_method("get_weapon_controller"): return
@@ -44,6 +50,7 @@ func bind_actor(actor: Node2D) -> void:
 	_update_items()
 	show()
 
+## 解除当前角色绑定并清空旧状态，避免复用时显示残留。
 func unbind_actor() -> void:
 	if is_instance_valid(_items) and _items.changed.is_connected(_update_items): _items.changed.disconnect(_update_items)
 	_items = null
@@ -55,16 +62,19 @@ func unbind_actor() -> void:
 	_controller = null
 	hide()
 
+## 按照当前数据刷新武器，使视觉与状态一致。
 func _update_weapon(weapon: int) -> void:
 	gun_slot.add_theme_stylebox_override("panel", selected_style if weapon == 0 else idle_style)
 	sword_slot.add_theme_stylebox_override("panel", selected_style if weapon == 1 else idle_style)
 	%GunIcon.modulate = Color.WHITE if weapon == 0 else Color(0.6, 0.6, 0.6, 0.7)
 	%SwordIcon.modulate = Color.WHITE if weapon == 1 else Color(0.6, 0.6, 0.6, 0.7)
 
+## 按照当前数据刷新格挡，使视觉与状态一致。
 func _update_guard(value: float, maximum: float) -> void:
 	guard_bar.max_value = maximum
 	guard_bar.value = value
 
+## 建立通用道具槽的图标与进度条节点，顺位对应数字键。
 func _setup_item_slots() -> void:
 	_icons = [%HealthItemIcon]; _reserves = [%HealthItemProgress]; _counts = [%HealthItemCount]
 	for index in range(1,3):
@@ -83,6 +93,7 @@ func _setup_item_slots() -> void:
 		key.mouse_filter = Control.MOUSE_FILTER_IGNORE; key.add_theme_font_override("font",%HealthItemCount.get_theme_font("font")); key.add_theme_font_size_override("font_size",12); footer.add_child(key)
 		var count := Label.new(); count.mouse_filter = Control.MOUSE_FILTER_IGNORE; count.add_theme_font_override("font",%HealthItemCount.get_theme_font("font")); count.add_theme_font_size_override("font_size",12); footer.add_child(count); _counts.append(count)
 
+## 按照当前数据刷新物品，使视觉与状态一致。
 func _update_items() -> void:
 	var heading: Label = %ItemSlot1.get_parent().get_node("Heading")
 	heading.text = "物品·自动" if is_instance_valid(_items) and _items.auto_pickup_enabled else "物品·手动"

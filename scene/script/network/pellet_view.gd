@@ -14,6 +14,7 @@ const PELLET_SCALE := Vector2(0.004277778, 0.004277778)
 var _bridge: Node
 var _sprites: Dictionary = {}
 
+## 绑定网络桥接层，使此节点只负责弹丸的本地视觉表现。
 func configure(bridge: Node) -> bool:
 	if not is_instance_valid(bridge) or not bridge.has_method("get_combat_state"):
 		return false
@@ -21,6 +22,7 @@ func configure(bridge: Node) -> bool:
 	set_process(true)
 	return true
 
+## 逐帧更新已存在弹丸 Sprite 的位置和朝向。
 func _process(_delta: float) -> void:
 	if not is_instance_valid(_bridge):
 		return
@@ -28,6 +30,7 @@ func _process(_delta: float) -> void:
 	if combat is Dictionary:
 		apply_projectiles(combat.get("projectiles", []))
 
+## 按权威弹丸列表创建、更新和清理 Sprite，不在这里计算命中或伤害。
 func apply_projectiles(projectiles: Array) -> void:
 	var live: Dictionary = {}
 	for value: Variant in projectiles:
@@ -58,9 +61,11 @@ func apply_projectiles(projectiles: Array) -> void:
 		if is_instance_valid(old_sprite):
 			old_sprite.free()
 
+## 释放所有可视弹丸，供切局或断线清理。
 func clear() -> void:
 	apply_projectiles([])
 
+## 由 shot/pellet 标识构造稳定视觉键，避免不同弹丸复用同一 Sprite。
 func _projectile_key(projectile: Dictionary) -> String:
 	var shot_id := int(projectile.get("shot_id", -1))
 	var pellet_id := int(projectile.get("pellet_id", -1))
@@ -68,6 +73,7 @@ func _projectile_key(projectile: Dictionary) -> String:
 		return ""
 	return "%d:%d" % [shot_id, pellet_id]
 
+## 使用项目弹丸素材和像素着色器创建显示节点。
 func _create_sprite(key: String) -> Sprite2D:
 	var sprite := Sprite2D.new()
 	sprite.name = "Pellet_%s" % key.replace(":", "_")
@@ -84,6 +90,7 @@ func _create_sprite(key: String) -> Sprite2D:
 	add_child(sprite)
 	return sprite
 
+## 根据射击方向更新暖色边缘高亮参数。
 func _update_lighting(sprite: Sprite2D, projectile: Dictionary) -> void:
 	var material := sprite.material as ShaderMaterial
 	if material == null:

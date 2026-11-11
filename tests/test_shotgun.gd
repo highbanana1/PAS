@@ -1,11 +1,17 @@
+## 学习注释：本 SceneTree 测试验证五颗弹丸、散射与独立伤害；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 清理本测试生成的弹丸，避免不同发射场景互相干扰。
 func clear_shots() -> void:
 	for bullet in get_nodes_in_group("bullet"): bullet.free()
+## 组织五颗弹丸、散射与独立伤害的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var p = load("res://scene/maincharac.tscn").instantiate(); p.is_locally_controlled = false
 	root.add_child(p); p.set_physics_process(false)

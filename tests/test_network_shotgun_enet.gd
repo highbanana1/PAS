@@ -1,19 +1,26 @@
+## 霰弹枪 ENet 集成：验证开火与命中在房主和客户端之间一致。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 var failures: Array[String] = []
 var pids: Array[int] = []
 var folder: String
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void: run.call_deferred()
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 读取子进程写出的 JSON 结果，供跨进程断言使用。
 func read(name: String) -> Dictionary:
 	var path := folder.path_join(name)
 	if not FileAccess.file_exists(path): return {}
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return data if data is Dictionary else {}
+## 启动一个独立 Godot 进程扮演指定网络角色。
 func launch(role: String) -> void:
 	var pid := OS.create_process(OS.get_executable_path(), ["--headless","--log-file",folder.path_join(role + ".log"),"--path",ProjectSettings.globalize_path("res://"),"--script","res://tests/fixtures/network_shotgun_peer.gd","--",role,folder], false)
 	pids.append(pid); check(pid > 0, "Launch real ENet " + role)
+## 执行本文件的完整情境并输出统一结果。关键断言：验证开火与命中在房主和客户端之间一致。
 func run() -> void:
 	folder = OS.get_temp_dir().path_join("pas-shotgun-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(folder)

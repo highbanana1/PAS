@@ -1,3 +1,4 @@
+## 中途加入测试房主：先让权威世界运行，再接受新玩家并校验 baseline 与后续状态。
 extends SceneTree
 
 ## Real Godot host process for Ticket 02B2A. It advances its authority and
@@ -44,9 +45,11 @@ var _client_progress_received := false
 var _error := ""
 var _exit_code := 0
 
+## SceneTree 初始化时延迟启动异步测试，保证根节点已经可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 按命令行参数启动此进程的联机测试流程，并在结束时输出结果。
 func _run() -> void:
 	var args := _parse_args(OS.get_cmdline_user_args())
 	_out_path = String(args.get("out", ""))
@@ -141,6 +144,7 @@ func _run() -> void:
 	_log("pre-advanced authority to tick %d at %s; listening on port %d" % [_pre_join_tick, _pre_join_position, _session.get_port()])
 	await _run_session()
 
+## 在客户端连接前推进比赛，形成非零 tick 的权威历史。
 func _advance_before_join() -> void:
 	var start := Time.get_ticks_msec()
 	var next_move := start
@@ -156,6 +160,7 @@ func _advance_before_join() -> void:
 	for index in range(8):
 		await create_timer(0.02).timeout
 
+## 构造最小碰撞地形，使移动测试具备真实物理环境。
 func _create_floor() -> void:
 	var floor := StaticBody2D.new()
 	floor.name = "FixtureFloor"
@@ -169,6 +174,7 @@ func _create_floor() -> void:
 	floor.add_child(shape)
 	root.add_child(floor)
 
+## 创建 ENet 房主会话并按顺序执行中途加入情景。
 func _run_session() -> void:
 	while Time.get_ticks_msec() < _deadline_ms and not _client_progress_received:
 		await create_timer(0.01).timeout
@@ -197,6 +203,7 @@ func _run_session() -> void:
 	await create_timer(0.35).timeout
 	quit(_exit_code)
 
+## 记录新玩家与 peer 的绑定，供 baseline 验收使用。
 func _on_player_joined(peer_id: int, player_id: String) -> void:
 	if peer_id <= 1 or _client_peer_id > 0:
 		return
@@ -208,6 +215,7 @@ func _on_player_joined(peer_id: int, player_id: String) -> void:
 	_remote_id = player_id
 	_log("late-join peer %d bound to %s at %s" % [peer_id, player_id, _remote_spawn])
 
+## 保存向新客户端发出的 baseline 和 tick。
 func _on_baseline_sent(peer_id: int, baseline: Dictionary) -> void:
 	if peer_id != _client_peer_id:
 		return
@@ -219,6 +227,7 @@ func _on_baseline_sent(peer_id: int, baseline: Dictionary) -> void:
 		(baseline.get("players", {}) as Dictionary).size(),
 	])
 
+## 收到客户端阶段报告后继续房主侧验证。
 func _on_client_progress(progress: Dictionary) -> void:
 	if _client_progress_received:
 		return
@@ -226,6 +235,7 @@ func _on_client_progress(progress: Dictionary) -> void:
 	_client_progress_received = true
 	_log("client progress received: %s" % JSON.stringify(progress))
 
+## 把成功状态、关键 tick 和玩家快照写给父测试。
 func _write_result(ok: bool) -> void:
 	var host_final: Dictionary = _authority.get_snapshot(StringName(_host_id)) if _authority != null and not _host_id.is_empty() else {}
 	var remote_final: Dictionary = _authority.get_snapshot(StringName(_remote_id)) if _authority != null and not _remote_id.is_empty() else {}
@@ -254,6 +264,7 @@ func _write_result(ok: bool) -> void:
 	}
 	_write_json(_out_path, data)
 
+## 把包含 Vector2 等 Godot 类型的玩家状态转为可比较 JSON。
 func _state_json(state: Dictionary) -> Dictionary:
 	if state.is_empty():
 		return {}
@@ -264,6 +275,7 @@ func _state_json(state: Dictionary) -> Dictionary:
 			result[key] = _vector_json(value)
 	return result
 
+## 把网络快照批次转为可序列化的测试记录。
 func _batch_json(batch: Dictionary) -> Dictionary:
 	if batch.is_empty():
 		return {}
@@ -278,9 +290,11 @@ func _batch_json(batch: Dictionary) -> Dictionary:
 		result["players"][String(player_id)] = _state_json(players[player_id])
 	return result
 
+## 把 Vector2 转为 JSON 数值字段，便于跨进程比较。
 func _vector_json(value: Vector2) -> Dictionary:
 	return {"x": value.x, "y": value.y}
 
+## 初始化失败时写出错误并立即退出，避免等待超时。
 func _fail_early(code: int) -> void:
 	_log("failing early: " + _error)
 	if not _ready_path.is_empty():
@@ -289,6 +303,7 @@ func _fail_early(code: int) -> void:
 		_write_json(_out_path, {"ok": false, "error": _error})
 	quit(code)
 
+## 解析测试进程的命令行参数，取得端口和结果文件路径。
 func _parse_args(args: PackedStringArray) -> Dictionary:
 	var result: Dictionary = {}
 	for raw: String in args:
@@ -298,6 +313,7 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 			result[split[0]] = split[1]
 	return result
 
+## 向进程日志写入诊断消息，帮助定位异步失败步骤。
 func _log(message: String) -> void:
 	var line := "[%d] HOST %s" % [Time.get_ticks_msec(), message]
 	print(line)
@@ -315,6 +331,7 @@ func _log(message: String) -> void:
 	file.store_line(line)
 	file.close()
 
+## 把结构化结果写为 JSON，供父测试进程断言。
 func _write_json(path: String, data: Dictionary) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

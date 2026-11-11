@@ -1,3 +1,5 @@
+## 断线时世界规则：验证离线角色的星星与撤离状态继续按房主时钟演进。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const Session = preload("res://scene/script/network/network_session.gd")
@@ -7,13 +9,16 @@ const Star = preload("res://scene/script/winning_point.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(value: bool, label: String) -> void:
 	print(("PASS: " if value else "FAIL: ") + label)
 	if not value: failures.append(label)
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证离线角色的星星与撤离状态继续按房主时钟演进。
 func run() -> void:
 	var map := Node2D.new()
 	root.add_child(map)

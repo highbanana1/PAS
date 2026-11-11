@@ -1,3 +1,4 @@
+## 重连联机测试脚本：不同进程扮演原玩家、过期玩家、闯入者与替代者，验证席位保留及身份恢复。
 extends SceneTree
 
 const Session = preload("res://scene/script/network/network_session.gd")
@@ -8,9 +9,11 @@ var session
 var bridge
 var folder: String
 
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 写入供另一进程读取的 JSON 协调文件。
 func write(name: String, data: Dictionary) -> void:
 	var target := folder.path_join(name)
 	var pending := target + ".tmp"
@@ -19,12 +22,14 @@ func write(name: String, data: Dictionary) -> void:
 	file.close()
 	DirAccess.rename_absolute(pending, target)
 
+## 读取协调文件；尚未出现或内容无效时返回空字典。
 func read(name: String) -> Dictionary:
 	var target := folder.path_join(name)
 	if not FileAccess.file_exists(target): return {}
 	var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(target))
 	return value if value is Dictionary else {}
 
+## 按帧等待异步条件，超时后返回失败而不无限阻塞。
 func wait_until(predicate: Callable, milliseconds: int = 9000) -> bool:
 	var until := Time.get_ticks_msec() + milliseconds
 	while Time.get_ticks_msec() < until:
@@ -32,18 +37,21 @@ func wait_until(predicate: Callable, milliseconds: int = 9000) -> bool:
 		if predicate.call(): return true
 	return false
 
+## 创建并挂载简化测试角色，供权威和副本测试。
 func make_actor():
 	var actor = Actor.new()
 	actor.position = Vector2(20, 10)
 	root.add_child(actor)
 	return actor
 
+## 比较网络位置与预期 Vector2，避免 JSON 类型差异。
 func position_matches(value: Variant, expected: Vector2) -> bool:
 	if value is Vector2: return (value as Vector2).is_equal_approx(expected)
 	if value is Dictionary:
 		return Vector2(float(value.get("x", NAN)), float(value.get("y", NAN))).is_equal_approx(expected)
 	return false
 
+## 读取进程角色并分派对应情景；以退出码报告成功或失败。
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2:
@@ -66,6 +74,7 @@ func run() -> void:
 		"resume": await run_resume()
 		_: quit(1)
 
+## 房主维持断线玩家角色并在保留窗口内处理重连。
 func run_host() -> void:
 	if session.host(0, {"match_epoch": 606606, "seats": 2}) != OK or not bridge.configure(session):
 		write("host_error.json", {"error": "host_setup"}); quit(1); return
@@ -98,6 +107,7 @@ func run_host() -> void:
 	session.stop()
 	quit(0 if completed else 1)
 
+## 原客户端加入后保存身份和重连凭据，再模拟断线。
 func run_initial() -> void:
 	var port := int(read("ready.json").get("port", 0))
 	if session.join("127.0.0.1", port) != OK or not bridge.configure(session):
@@ -112,6 +122,7 @@ func run_initial() -> void:
 	session.stop()
 	quit(0)
 
+## 房主推进到保留期结束，确认席位与角色按规则清理。
 func run_host_expiry() -> void:
 	if session.host(0, {"match_epoch": 606607, "seats": 2}) != OK or not bridge.configure(session):
 		write("expiry_host_error.json", {"error": "host_setup"}); quit(1); return
@@ -189,6 +200,7 @@ func run_host_expiry() -> void:
 	session.stop()
 	quit(0 if expired and replacement_joined else 1)
 
+## 使用过期凭据尝试重连，预期不会取回旧身份。
 func run_stale() -> void:
 	var old_identity: Dictionary = read("first.json").get("identity", {})
 	var reasons: Array[String] = []
@@ -203,6 +215,7 @@ func run_stale() -> void:
 	if session.is_active(): session.stop()
 	quit(0 if rejected else 1)
 
+## 保留期结束后以新玩家占用空席，检查新身份。
 func run_replacement() -> void:
 	var port := int(read("ready.json").get("port", 0))
 	if session.join("127.0.0.1", port) != OK or not bridge.configure(session):
@@ -223,6 +236,7 @@ func run_replacement() -> void:
 	session.stop()
 	quit(0)
 
+## 用错误凭据尝试占用保留席位，预期被拒绝。
 func run_intruder() -> void:
 	var first: Dictionary = read("first.json")
 	var fake: Dictionary = first.get("identity", {}).duplicate(true)
@@ -239,6 +253,7 @@ func run_intruder() -> void:
 	if session.is_active(): session.stop()
 	quit(0 if rejected else 1)
 
+## 在保留期内使用正确凭据恢复同一玩家身份。
 func run_resume() -> void:
 	var old_identity: Dictionary = read("first.json").get("identity", {})
 	var port := int(read("ready.json").get("port", 0))

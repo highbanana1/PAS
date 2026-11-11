@@ -1,9 +1,14 @@
+## 学习注释：本 SceneTree 测试验证弹丸朝枪口方向的像素高亮；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 组织弹丸朝枪口方向的像素高亮的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var scene = load("res://scene/bullet.tscn"); var a = scene.instantiate(); var b = scene.instantiate()
 	check(a.has_method("set_fire_light_origin"), "Pellet has an independent directional fire-light interface")

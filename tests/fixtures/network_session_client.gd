@@ -1,3 +1,4 @@
+## 会话安全测试客户端：通过真实 ENet 发送合法、重复和伪造命令，并验证生命与 epoch 限制。
 extends SceneTree
 
 ## Real Godot client process for the Ticket 02A test. It joins the host over
@@ -25,9 +26,11 @@ var _finish_requested := false
 var _finish_acknowledged := false
 var _error := ""
 
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 按命令行参数启动此进程的测试流程并写出最终结果。
 func _run() -> void:
 	var args := _parse_args(OS.get_cmdline_user_args())
 	_out_path = String(args.get("out", ""))
@@ -72,6 +75,7 @@ func _run() -> void:
 	_log("identity assigned: %s" % JSON.stringify(_initial_identity))
 	await _run_scenario(epoch)
 
+## 依次测试命令序列、身份伪造、生命切换和结束握手。
 func _run_scenario(epoch: int) -> void:
 	var valid_forged := await _send("valid_forged", {
 		"type": "move",
@@ -113,6 +117,7 @@ func _run_scenario(epoch: int) -> void:
 	_final_identity = _session.get_local_identity()
 	_finish(0)
 
+## 构造指定 envelope 并发送；返回本地记录供房主比较。
 func _send(label: String, command: Dictionary, sequence: int = -1, life_id: int = -1, epoch: int = -1) -> Dictionary:
 	var expected := _acks.size() + 1
 	var sent: int = _session.send_command(command, sequence, life_id, epoch)
@@ -128,6 +133,7 @@ func _send(label: String, command: Dictionary, sequence: int = -1, life_id: int 
 	_log("command %s seq=%d ack=%s" % [label, sent, "yes" if wait_ok else "timeout"])
 	return {"label": label, "sent": sent, "ack": ack, "wait_ok": wait_ok}
 
+## 通过可靠控制通道要求房主推进生命编号。
 func _request_life_change() -> bool:
 	var request_error: int = _control.request_life_change()
 	_life_change_requested = request_error == OK
@@ -136,6 +142,7 @@ func _request_life_change() -> bool:
 		_error = "life-change control request failed with error %d" % request_error
 	return _life_change_requested
 
+## 通知房主客户端断言已完成，开始收尾握手。
 func _request_finish() -> bool:
 	var request_error: int = _control.request_finish()
 	_finish_requested = request_error == OK
@@ -144,6 +151,7 @@ func _request_finish() -> bool:
 		_error = "finish control request failed with error %d" % request_error
 	return _finish_requested
 
+## 等待房主可靠确认后退出，避免最后消息丢失。
 func _wait_for_finish_ack() -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		if _finish_acknowledged:
@@ -153,9 +161,11 @@ func _wait_for_finish_ack() -> bool:
 	_log("timed out waiting for the reliable finish acknowledgement")
 	return _finish_acknowledged
 
+## 将结束确认信号记录为本地标志。
 func _on_finish_acknowledged() -> void:
 	_finish_acknowledged = true
 
+## 等待服务器分配稳定身份，超时则失败。
 func _wait_for_identity() -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		var identity: Dictionary = _session.get_local_identity()
@@ -166,6 +176,7 @@ func _wait_for_identity() -> bool:
 		await create_timer(0.02).timeout
 	return false
 
+## 等待指定数量命令结果返回以比较拒绝原因。
 func _wait_for_acks(target: int) -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		_acks.append_array(_session.drain_command_results())
@@ -175,6 +186,7 @@ func _wait_for_acks(target: int) -> bool:
 	_acks.append_array(_session.drain_command_results())
 	return _acks.size() >= target
 
+## 等待权威生命编号更新后再发送下一轮命令。
 func _wait_for_life(expected: int) -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		var identity: Dictionary = _session.get_local_identity()
@@ -185,6 +197,7 @@ func _wait_for_life(expected: int) -> bool:
 	_log("timed out waiting for life id %d" % expected)
 	return false
 
+## 保存最终状态并通过退出码通知父测试。
 func _finish(code: int) -> void:
 	if _final_identity.is_empty() and _session != null:
 		_final_identity = _session.get_local_identity()
@@ -207,6 +220,7 @@ func _finish(code: int) -> void:
 		_session.stop()
 	quit(code)
 
+## 解析端口、角色和输出文件等命令行参数。
 func _parse_args(args: PackedStringArray) -> Dictionary:
 	var result: Dictionary = {}
 	for raw: String in args:
@@ -216,6 +230,7 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 			result[split[0]] = split[1]
 	return result
 
+## 记录异步步骤和异常供父测试诊断。
 func _log(message: String) -> void:
 	var line := "[%d] CLIENT %s" % [Time.get_ticks_msec(), message]
 	print(line)
@@ -233,6 +248,7 @@ func _log(message: String) -> void:
 	file.store_line(line)
 	file.close()
 
+## 将结构化测试结果写为 JSON 文件。
 func _write_json(path: String, data: Dictionary) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

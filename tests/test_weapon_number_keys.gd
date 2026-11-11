@@ -1,15 +1,21 @@
+## 学习注释：本 SceneTree 测试验证数字键选择武器；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, text: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + text)
 	if not ok: failures.append(text)
+## 构造模拟按键事件，覆盖按下、松开或重复输入。
 func key(code: Key, pressed: bool = true, echo: bool = false) -> InputEventKey:
 	var event := InputEventKey.new()
 	event.physical_keycode = code
 	event.pressed = pressed
 	event.echo = echo
 	return event
+## 组织数字键选择武器的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var player = load("res://scene/maincharac.tscn").instantiate()
 	root.add_child(player); player.set_physics_process(false)

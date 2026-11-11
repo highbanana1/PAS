@@ -1,3 +1,5 @@
+## 断线角色权威：验证保留角色仍受模拟、重连恢复及到期只清理一次。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 ## Ticket 06 contract for a retained, offline player. MatchAuthority owns
@@ -7,19 +9,23 @@ const Actor = preload("res://tests/fixtures/network_combat_actor.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 创建位于指定位置的测试角色。
 func actor_at(position: Vector2):
 	var actor = Actor.new()
 	actor.position = position
 	root.add_child(actor)
 	return actor
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证保留角色仍受模拟、重连恢复及到期只清理一次。
 func run() -> void:
 	await test_suspend_clears_input_but_keeps_lifecycle()
 	await test_offline_extraction_and_resume()
@@ -28,6 +34,7 @@ func run() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 验证断线清除按住输入但继续死亡与复活计时。
 func test_suspend_clears_input_but_keeps_lifecycle() -> void:
 	var authority = Authority.new()
 	var actor = actor_at(Vector2(20, 10))
@@ -59,6 +66,7 @@ func test_suspend_clears_input_but_keeps_lifecycle() -> void:
 		"Reconnected player can submit commands on the current life")
 	actor.free()
 
+## 验证玩家离线期间仍可完成撤离并重连查看结果。
 func test_offline_extraction_and_resume() -> void:
 	var authority = Authority.new()
 	authority.configure_extraction(0.05)
@@ -82,6 +90,7 @@ func test_offline_extraction_and_resume() -> void:
 		"Reconnected winner cannot re-enter combat")
 	actor.free()
 
+## 验证保留到期只掉落一次持有物。
 func test_expiry_drops_owned_state_once() -> void:
 	var authority = Authority.new()
 	authority.register_star(&"star", Vector2(30, 40))
@@ -117,6 +126,7 @@ func test_expiry_drops_owned_state_once() -> void:
 		"Repeated expiry does not duplicate or move drops")
 	actor.free()
 
+## 验证死亡掉落后再到期不会重复生成物品。
 func test_death_then_expiry_does_not_drop_twice() -> void:
 	var authority = Authority.new()
 	authority.register_star(&"star", Vector2.ZERO)

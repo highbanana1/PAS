@@ -1,3 +1,4 @@
+## 会话安全测试房主：以真实 ENet 验证 sender 身份、序列去重、生命编号和阶段控制。
 extends SceneTree
 
 ## Real Godot process that hosts a NetworkSession for the Ticket 02A test.
@@ -40,9 +41,11 @@ var _final_life_id := -1
 var _error := ""
 var _exit_code := 0
 
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 按命令行参数启动此进程的测试流程并写出最终结果。
 func _run() -> void:
 	var args := _parse_args(OS.get_cmdline_user_args())
 	_out_path = String(args.get("out", ""))
@@ -93,6 +96,7 @@ func _run() -> void:
 	_log("listening on ephemeral port %d epoch %d" % [_session.get_port(), _session.get_match_epoch()])
 	await _run_session()
 
+## 创建房主会话并执行跨进程命令验证。
 func _run_session() -> void:
 	while Time.get_ticks_msec() < _deadline_ms:
 		_drain_session()
@@ -131,6 +135,7 @@ func _run_session() -> void:
 	_session.stop()
 	quit(_exit_code)
 
+## 读取本帧已接受命令和拒绝记录，供最终断言。
 func _drain_session() -> void:
 	var new_commands: Array = _session.drain_commands()
 	_commands.append_array(new_commands)
@@ -148,6 +153,7 @@ func _drain_session() -> void:
 		])
 	_seen_rejection_count = _rejections.size()
 
+## 把已接受命令加入测试记录并检查发送者归属。
 func _handle_accepted_command(record: Dictionary) -> void:
 	var peer_id := int(record.get("peer_id", 0))
 	if _client_identity.is_empty() and peer_id > 1:
@@ -160,6 +166,7 @@ func _handle_accepted_command(record: Dictionary) -> void:
 		peer_id,
 	])
 
+## 条件满足后推进客户端权威生命编号。
 func _try_life_change() -> void:
 	if not _life_change_pending or _life_changed:
 		return
@@ -175,6 +182,7 @@ func _try_life_change() -> void:
 		_error = "set_player_life failed"
 		_exit_code = 1
 
+## 收到客户端结束请求后核对全部预期记录。
 func _try_verify_finish() -> void:
 	if _commands.is_empty():
 		return
@@ -200,6 +208,7 @@ func _try_verify_finish() -> void:
 		"sent" if _finish_ack_sent else "error %d" % ack_error,
 	])
 
+## 标记客户端请求，交给主测试循环安全处理。
 func _on_life_change_requested() -> void:
 	if _life_change_requested:
 		return
@@ -208,6 +217,7 @@ func _on_life_change_requested() -> void:
 	_log("reliable life-change control received")
 	_try_life_change()
 
+## 标记客户端完成，等待双方状态收敛。
 func _on_finish_requested() -> void:
 	if _finish_requested:
 		return
@@ -215,6 +225,7 @@ func _on_finish_requested() -> void:
 	_log("reliable finish control received")
 	_try_verify_finish()
 
+## 保存已分配的客户端身份与生命信息。
 func _capture_client_identity() -> void:
 	for record: Variant in _commands:
 		if record is Dictionary:
@@ -224,6 +235,7 @@ func _capture_client_identity() -> void:
 				if not _client_identity.is_empty():
 					return
 
+## 将 peer 映射到稳定玩家 ID 以核对伪造请求。
 func _remember_identity(peer_id: int) -> void:
 	_client_identity = _session.get_identity_for_peer(peer_id)
 	if _client_identity.is_empty():
@@ -232,6 +244,7 @@ func _remember_identity(peer_id: int) -> void:
 	_reverse_peer_id = int(_session.get_peer_id_for_player(StringName(_mapped_player_id)))
 	_log("mapped peer %d to %s (reverse=%d)" % [peer_id, _mapped_player_id, _reverse_peer_id])
 
+## 汇总房主权威状态与跨进程观察，写给父测试断言。
 func _write_result(ok: bool) -> void:
 	var data := {
 		"ok": ok,
@@ -257,6 +270,7 @@ func _write_result(ok: bool) -> void:
 	}
 	_write_json(_out_path, data)
 
+## 初始化或连接失败时提前写明原因并退出。
 func _fail_early(code: int) -> void:
 	_log("failing early: " + _error)
 	if not _ready_path.is_empty():
@@ -265,6 +279,7 @@ func _fail_early(code: int) -> void:
 		_write_json(_out_path, {"ok": false, "error": _error})
 	quit(code)
 
+## 解析端口、角色和输出文件等命令行参数。
 func _parse_args(args: PackedStringArray) -> Dictionary:
 	var result: Dictionary = {}
 	for raw: String in args:
@@ -274,6 +289,7 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 			result[split[0]] = split[1]
 	return result
 
+## 记录异步步骤和异常供父测试诊断。
 func _log(message: String) -> void:
 	var line := "[%d] HOST %s" % [Time.get_ticks_msec(), message]
 	print(line)
@@ -291,6 +307,7 @@ func _log(message: String) -> void:
 	file.store_line(line)
 	file.close()
 
+## 将结构化测试结果写为 JSON 文件。
 func _write_json(path: String, data: Dictionary) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

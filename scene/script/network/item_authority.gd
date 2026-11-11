@@ -21,6 +21,7 @@ var _dropped_life: Dictionary = {}
 var _events: Array[Dictionary] = []
 var _event_id: int = 0
 
+## 由房主生成稳定物品 ID 并放入指定玩家背包，返回新 ID 或失败值。
 func grant(player_id: StringName, item_type: Variant, remaining: float, capacity: float) -> int:
 	var type_name := StringName(String(item_type))
 	if type_name != TYPE_HEALTH and type_name != TYPE_JUMP:
@@ -48,17 +49,20 @@ func grant(player_id: StringName, item_type: Variant, remaining: float, capacity
 		"owner": String(player_id), "remaining": remaining, "capacity": capacity})
 	return item_id
 
+## 导出所有物品和 revision 的权威快照。
 func get_state() -> Dictionary:
 	var items: Dictionary = {}
 	for item_id: int in _items.keys():
 		items[str(item_id)] = _public(_items[item_id])
 	return {"revision": revision, "items": items}
 
+## 按物品 ID 返回可同步的数据副本。
 func get_item(item_id: int) -> Dictionary:
 	if not _items.has(item_id):
 		return {}
 	return _public(_items[item_id])
 
+## 筛选指定玩家持有的物品，顺位供背包 UI 使用。
 func get_inventory(player_id: StringName) -> Array:
 	var result: Array = []
 	for item_id: int in _items.keys():
@@ -69,6 +73,7 @@ func get_inventory(player_id: StringName) -> Array:
 		return int(a.item_id) < int(b.item_id))
 	return result
 
+## 筛选地面物品，供客户端生成可见拾取物。
 func get_world_items() -> Array:
 	var result: Array = []
 	for item_id: int in _items.keys():
@@ -195,9 +200,11 @@ func request_use(player_id: StringName, item_id: int, expected_revision: int,
 			"revision": int(item.revision)})
 	return {"accepted": true, "reason": "", "item": result_item, "consumed": consumed}
 
+## 返回物品事件副本，供桥接层可靠发送。
 func get_events() -> Array:
 	return _events.duplicate(true)
 
+## 仅在回血物品满量且角色仍可扩容时增加一格最大生命。
 func _use_health_expand(actor: Node, item: Dictionary) -> bool:
 	var remaining := float(item.remaining)
 	var capacity := float(item.capacity)
@@ -227,6 +234,7 @@ func _use_health_expand(actor: Node, item: Dictionary) -> bool:
 	actor.set("real_hp", minf(current + cell, float(actor.get("max_hp"))))
 	return true
 
+## 按请求量和剩余量恢复当前生命，并返回实际消耗。
 func _use_health_heal(actor: Node, item: Dictionary, amount: float) -> float:
 	var health: Variant = actor.get_health_component() if actor.has_method("get_health_component") else null
 	if not is_instance_valid(health) or not health.has_method("heal"):
@@ -234,6 +242,7 @@ func _use_health_heal(actor: Node, item: Dictionary, amount: float) -> float:
 	var request := minf(amount, float(item.remaining))
 	return float(health.heal(request))
 
+## 为角色补充一次临时空中跳跃，成功后由调用方消耗道具。
 func _use_jump(actor: Node, item: Dictionary) -> bool:
 	if float(item.remaining) < 1.0:
 		return false
@@ -244,6 +253,7 @@ func _use_jump(actor: Node, item: Dictionary) -> bool:
 		return false
 	return bool(motor.grant_extra_air_jump())
 
+## 计算玩家已占用背包槽位，限制最多三件。
 func _carried_count(player_id: StringName) -> int:
 	var count := 0
 	for item_id: int in _items.keys():
@@ -252,6 +262,7 @@ func _carried_count(player_id: StringName) -> int:
 			count += 1
 	return count
 
+## 移除运行时对象并复制可跨网络传输的物品字段。
 func _public(item: Dictionary) -> Dictionary:
 	var position: Vector2 = item.position if item.position is Vector2 else Vector2.ZERO
 	return {
@@ -265,6 +276,7 @@ func _public(item: Dictionary) -> Dictionary:
 		"position": {"x": position.x, "y": position.y},
 	}
 
+## 给物品事件分配编号并保留有界事件历史。
 func _emit(event: Dictionary) -> void:
 	_event_id += 1
 	event["event_id"] = _event_id

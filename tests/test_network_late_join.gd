@@ -1,3 +1,5 @@
+## 中途加入与基线：验证基线先于增量快照，迟到玩家最终看到完整状态。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 ## Ticket 02B2A behavior test. It first proves the replica contract directly:
@@ -30,18 +32,22 @@ var client_pid: int = -1
 var artifact_dir_abs: String = ""
 var host_ready: Dictionary = {}
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 汇总断言、清理子进程并设置测试退出码。
 func _finish() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 依次建立场景与会话，执行本文件的网络断言。关键断言：验证基线先于增量快照，迟到玩家最终看到完整状态。
 func _run() -> void:
 	print("TEST: reliable late-join baseline, snapshot continuity and host-disconnect shutdown")
 	artifact_dir_abs = OS.get_temp_dir().path_join("pas-ticket02b2a-%d" % OS.get_process_id())
@@ -73,22 +79,26 @@ func _run() -> void:
 	_kill_children()
 	_finish()
 
+## 用脚本反射检查接口方法是否存在。
 func _has_method(script: Script, method_name: String) -> bool:
 	for method: Dictionary in script.get_script_method_list():
 		if String(method.get("name", "")) == method_name:
 			return true
 	return false
 
+## 用脚本反射检查接口信号是否存在。
 func _has_signal(script: Script, signal_name: String) -> bool:
 	for signal_info: Dictionary in script.get_script_signal_list():
 		if String(signal_info.get("name", "")) == signal_name:
 			return true
 	return false
 
+## 通过反射读取脚本常量，用于契约校验。
 func _constant(script: Script, name: String) -> String:
 	var constants: Dictionary = script.get_script_constant_map()
 	return String(constants.get(name, ""))
 
+## 核对会话、桥接器与副本提供的基线接口。
 func _check_baseline_contract(session_script: Script, bridge_script: Script, replica_script: Script) -> void:
 	check(_has_method(session_script, "send_baseline"), "NetworkSession owns reliable baseline delivery")
 	check(_has_signal(session_script, "baseline_received"), "NetworkSession exposes baseline_received")
@@ -106,6 +116,7 @@ func _check_baseline_contract(session_script: Script, bridge_script: Script, rep
 	check(_constant(replica_script, "REJECT_STALE_BASELINE") == "stale_baseline", "Replica names the old-baseline rejection")
 	check(_constant(replica_script, "REJECT_NOT_ACTIVE") == "not_active", "Replica names the inactive rejection")
 
+## 先发送乱序状态，再验证基线安装后的接受规则。
 func _test_replica_baseline_gating(replica_script: Script) -> void:
 	if not _has_method(replica_script, "apply_baseline") or not _has_method(replica_script, "deactivate"):
 		check(false, "SnapshotReplica exposes the baseline gating interface")
@@ -167,6 +178,7 @@ func _test_replica_baseline_gating(replica_script: Script) -> void:
 	var inactive: Dictionary = invalid_replica.apply_batch(_snapshot_batch(MATCH_EPOCH, 5, "player_2", Vector2.ZERO, Vector2.ZERO, 1))
 	check(String(inactive.get("reason", "")) == "not_active", "A deactivated replica rejects further snapshots")
 
+## 构造一名玩家的权威状态样本。
 func _player_state(player_id: String, tick: int, revision: int, position: Vector2, velocity: Vector2) -> Dictionary:
 	return {
 		"player_id": player_id,
@@ -179,6 +191,7 @@ func _player_state(player_id: String, tick: int, revision: int, position: Vector
 		"max_health": 150.0,
 	}
 
+## 构造完整可靠基线供副本测试。
 func _baseline(epoch: int, tick: int, players: Dictionary) -> Dictionary:
 	return {
 		"match_epoch": epoch,
@@ -187,6 +200,7 @@ func _baseline(epoch: int, tick: int, players: Dictionary) -> Dictionary:
 		"players": players,
 	}
 
+## 构造单帧移动快照供时序测试。
 func _snapshot_batch(epoch: int, tick: int, player_id: String, position: Vector2, velocity: Vector2, revision: int) -> Dictionary:
 	return {
 		"match_epoch": epoch,
@@ -196,6 +210,7 @@ func _snapshot_batch(epoch: int, tick: int, player_id: String, position: Vector2
 		},
 	}
 
+## 启动房主进程并等待其报告监听端口。
 func _launch_and_wait_for_host() -> int:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -231,6 +246,7 @@ func _launch_and_wait_for_host() -> int:
 	check(advanced.distance_to(spawn) > 10.0, "Host player already moved before the late join")
 	return port
 
+## 启动加入房间的客户端进程。
 func _launch_client(port: int) -> void:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -248,6 +264,7 @@ func _launch_client(port: int) -> void:
 	client_pid = OS.create_process(OS.get_executable_path(), args, false)
 	check(client_pid > 0, "Test fixture starts a real late-joining client Godot process")
 
+## 读取各子进程结果并比较房主与客户端状态。
 func _collect_results(port: int) -> void:
 	if client_pid <= 0:
 		return
@@ -352,6 +369,7 @@ func _collect_results(port: int) -> void:
 	check(not client_log.contains("SCRIPT ERROR") and not client_log.contains("Parse Error"), "Client fixture log has no script or parse errors")
 	check(not host_log.contains("FAIL") and not client_log.contains("FAIL"), "Fixture logs contain no failed behavior")
 
+## 逐字段比较房主基线与客户端安装结果。
 func _check_baseline_state_matches(host_state: Dictionary, replica_state: Dictionary, label: String) -> void:
 	var host_position := _as_vector(host_state.get("position", {}))
 	var replica_position := _as_vector(replica_state.get("position", {}))
@@ -361,6 +379,7 @@ func _check_baseline_state_matches(host_state: Dictionary, replica_state: Dictio
 	check(host_velocity.distance_to(replica_velocity) <= POSITION_TOLERANCE, label + ": velocity")
 	check(bool(host_state.get("dead", false)) == bool(replica_state.get("dead", true)), label + ": alive/dead state")
 
+## 把序列化的坐标还原为 Vector2。
 func _as_vector(value: Variant) -> Vector2:
 	if value is Vector2:
 		return value
@@ -368,6 +387,7 @@ func _as_vector(value: Variant) -> Vector2:
 		return Vector2(float(value.get("x", 0.0)), float(value.get("y", 0.0)))
 	return Vector2.ZERO
 
+## 给子进程短暂退出时间，减少测试残留。
 func _give_processes_time_to_exit() -> void:
 	var deadline := Time.get_ticks_msec() + EXIT_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
@@ -380,11 +400,13 @@ func _give_processes_time_to_exit() -> void:
 		_kill_children()
 		await create_timer(0.25).timeout
 
+## 测试结束时终止仍存活的子进程。
 func _kill_children() -> void:
 	for pid in [host_pid, client_pid]:
 		if pid > 0 and OS.is_process_running(pid):
 			OS.kill(pid)
 
+## 读取子进程退出码以发现崩溃。
 func _exit_code(pid: int) -> int:
 	if pid <= 0:
 		return -1
@@ -392,6 +414,7 @@ func _exit_code(pid: int) -> int:
 		return -2
 	return OS.get_process_exit_code(pid)
 
+## 等待指定 JSON 输出或进程退出。
 func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
@@ -402,6 +425,7 @@ func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 		await create_timer(0.05).timeout
 	return _read_json(path)
 
+## 解析 JSON 文件并返回字典。
 func _read_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
@@ -412,11 +436,13 @@ func _read_json(path: String) -> Dictionary:
 	print("PARSE ERROR: ", path, " -> ", text)
 	return {}
 
+## 读取测试日志文本。
 func _read_text(path: String) -> String:
 	if not FileAccess.file_exists(path):
 		return ""
 	return FileAccess.get_file_as_string(path)
 
+## 失败时打印日志尾部以辅助定位。
 func _dump_log_tail(path: String) -> void:
 	var text := _read_text(path)
 	if text.is_empty():
@@ -428,9 +454,11 @@ func _dump_log_tail(path: String) -> void:
 	for index in range(first, lines.size()):
 		print(lines[index])
 
+## 构造该测试使用的临时文件路径。
 func _path(file_name: String) -> String:
 	return artifact_dir_abs.path_join(file_name)
 
+## 移除旧测试产物，避免污染本次结果。
 func _remove_if_present(path: String) -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)

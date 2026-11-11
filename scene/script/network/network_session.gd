@@ -78,6 +78,7 @@ var _was_connected: bool = false
 var _last_close_reason: String = ""
 var _closed_emitted: bool = false
 
+## 创建 ENet 房主与本机玩家身份；席位上限由房主配置，但始终受 16 席硬上限约束。
 func host(port: int = DEFAULT_PORT, options: Dictionary = {}) -> int:
 	if not is_inside_tree():
 		return ERR_UNCONFIGURED
@@ -136,6 +137,7 @@ func join(address: String, port: int, resume: Dictionary = {}) -> int:
 	_is_active = true
 	return OK
 
+## 主动关闭本机传输并清空会话状态，向监听者发出关闭信号。
 func stop() -> void:
 	var was_active := _is_active
 	_is_active = false
@@ -146,14 +148,17 @@ func stop() -> void:
 	if was_active:
 		_emit_session_closed()
 
+## 指示此会话是否拥有房主权限。
 func is_host() -> bool:
 	return _is_host
 
+## 检查会话标记和底层 ENet peer 是否仍可用。
 func is_active() -> bool:
 	if not _is_active or not is_inside_tree():
 		return false
 	return multiplayer.multiplayer_peer != null
 
+## 读取实际监听端口；测试使用端口 0 时可取得系统分配的端口。
 func get_port() -> int:
 	if _is_host and is_inside_tree():
 		var api: MultiplayerAPI = multiplayer
@@ -165,12 +170,15 @@ func get_port() -> int:
 				return enet_host.get_local_port()
 	return _local_port
 
+## 返回本局 epoch，用来拒绝上局残留网络包。
 func get_match_epoch() -> int:
 	return _match_epoch
 
+## 返回本房间配置的总席位上限。
 func get_max_seats() -> int:
 	return _max_seats
 
+## 返回除房主外可分配给远端玩家的席位数。
 func get_remote_capacity() -> int:
 	return maxi(_max_seats - 1, 0)
 
@@ -179,6 +187,7 @@ func get_remote_capacity() -> int:
 func set_fresh_joins_allowed(allowed: bool) -> void:
 	if _is_host: _accept_fresh_joins = allowed
 
+## 统计当前已连接并分配身份的玩家。
 func get_player_count() -> int:
 	return _peer_identities.size()
 
@@ -186,12 +195,15 @@ func get_player_count() -> int:
 func get_occupied_seat_count() -> int:
 	return _peer_identities.size() + _reserved_players.size()
 
+## 判断断线玩家的原席位是否仍处于保留期。
 func is_player_reserved(player_id: StringName) -> bool:
 	return _is_host and _reserved_players.has(player_id)
 
+## 判断稳定玩家 ID 当前是否有对应网络 peer。
 func is_player_online(player_id: StringName) -> bool:
 	return _player_peers.has(player_id)
 
+## 列出保留期内的玩家，供权威端继续模拟其角色。
 func get_reserved_player_ids() -> Array[StringName]:
 	var result: Array[StringName] = []
 	if _is_host:
@@ -212,28 +224,33 @@ func expire_reserved_players() -> void:
 		_last_sequences.erase(player_id)
 		player_reservation_expired.emit(String(player_id))
 
+## 复制本机身份；其中的重连信息应只由本机保存。
 func get_local_identity() -> Dictionary:
 	if _local_identity.is_empty():
 		return {}
 	return _local_identity.duplicate(true)
 
+## 按传输 peer 查询房主记录的稳定玩家身份。
 func get_identity_for_peer(peer_id: int) -> Dictionary:
 	if not _peer_identities.has(peer_id):
 		return {}
 	var identity: Dictionary = _peer_identities[peer_id]
 	return identity.duplicate(true)
 
+## 把真实 RPC 发送者映射为稳定玩家 ID。
 func get_player_id_for_peer(peer_id: int) -> StringName:
 	if not _peer_identities.has(peer_id):
 		return &""
 	var identity: Dictionary = _peer_identities[peer_id]
 	return StringName(String(identity.get("player_id", "")))
 
+## 反查在线玩家对应的传输 peer，离线时没有目标。
 func get_peer_id_for_player(player_id: StringName) -> int:
 	if not _player_peers.has(player_id):
 		return 0
 	return int(_player_peers[player_id])
 
+## 房主更新玩家生命轮次并可靠通知本人，使旧生命输入失效。
 func set_player_life(player_id: StringName, life_id: int) -> bool:
 	if not _is_host or not _is_active:
 		return false
@@ -293,18 +310,21 @@ func send_command(command: Dictionary, sequence: int = -1, life_id: int = -1, ep
 		_rpc_submit_envelope.rpc_id(SERVER_PEER_ID, envelope)
 	return use_sequence
 
+## 取出并清空已验证命令，供权威模拟在固定帧消费。
 func drain_commands() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	result.append_array(_commands)
 	_commands.clear()
 	return result
 
+## 取出并清空命令拒绝记录，供诊断使用。
 func drain_rejections() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	result.append_array(_rejections)
 	_rejections.clear()
 	return result
 
+## 取出并清空命令结果，供 UI 或测试反馈。
 func drain_command_results() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	result.append_array(_command_results)
@@ -347,32 +367,41 @@ func send_baseline(peer_id: int, baseline: Dictionary) -> int:
 	_baseline_sent_count += 1
 	return OK
 
+## 返回房主已发送的完整基线次数。
 func get_baseline_send_count() -> int:
 	return _baseline_sent_count
 
+## 判断客户端是否已收到可供安装的完整基线。
 func has_baseline() -> bool:
 	return _baseline_received_count > 0
 
+## 统计收到的完整基线包数。
 func get_baseline_received_count() -> int:
 	return _baseline_received_count
 
+## 统计由副本确认成功安装的基线数。
 func get_baseline_applied_count() -> int:
 	return _baseline_applied_count
 
+## 返回最近收到的基线权威帧号。
 func get_baseline_tick() -> int:
 	return _baseline_tick
 
+## 返回最近实际安装的基线权威帧号。
 func get_applied_baseline_tick() -> int:
 	return _applied_baseline_tick
 
+## 返回最近收到的可靠基线副本。
 func get_baseline() -> Dictionary:
 	if _received_baseline.is_empty():
 		return {}
 	return _received_baseline.duplicate(true)
 
+## 按原因统计被拒绝的基线。
 func get_baseline_rejected_count(reason: String) -> int:
 	return int(_baseline_rejections.get(reason, 0))
 
+## 返回最近一次会话结束的原因。
 func get_last_close_reason() -> String:
 	return _last_close_reason
 
@@ -392,6 +421,7 @@ func mark_baseline_applied(baseline: Dictionary) -> bool:
 # Fire and movement share sequence numbering, so use one reliable ordered stream.
 # A later movement packet must never overtake and invalidate an earlier fire.
 # Tradeoff: packet loss delays movement; split sequence domains in a later ticket.
+## 房主接收加入或重连申请，并根据席位和凭据决定分配身份。
 @rpc("any_peer", "call_remote", "reliable", BASELINE_CHANNEL)
 func _rpc_join_request(resume: Dictionary) -> void:
 	if not _is_host or not _is_active:
@@ -406,6 +436,7 @@ func _rpc_join_request(resume: Dictionary) -> void:
 	else:
 		_accept_resume(sender, resume)
 
+## 客户端接收房主的拒绝原因并结束等待。
 @rpc("authority", "call_remote", "reliable", BASELINE_CHANNEL)
 func _rpc_join_rejected(reason: String) -> void:
 	if _is_host or not _is_active or int(multiplayer.get_remote_sender_id()) != SERVER_PEER_ID:
@@ -417,6 +448,7 @@ func _rpc_join_rejected(reason: String) -> void:
 	_close_transport()
 	_emit_session_closed()
 
+## 房主只从真实 RPC 发送者解析命令来源，再验证信封。
 @rpc("any_peer", "call_remote", "reliable", COMMAND_CHANNEL)
 func _rpc_submit_envelope(envelope: Dictionary) -> void:
 	if not _is_host or not _is_active:
@@ -426,6 +458,7 @@ func _rpc_submit_envelope(envelope: Dictionary) -> void:
 		return
 	_process_envelope(sender, envelope)
 
+## 客户端接收房主颁发的稳定身份与席位。
 @rpc("authority", "call_remote", "reliable")
 func _rpc_assign_identity(identity: Dictionary) -> void:
 	if _is_host or not _is_active:
@@ -446,6 +479,7 @@ func _rpc_assign_identity(identity: Dictionary) -> void:
 	_requested_resume.clear()
 	identity_assigned.emit(get_local_identity())
 
+## 客户端接收新的生命轮次，避免沿用死亡前命令。
 @rpc("authority", "call_remote", "reliable")
 func _rpc_assign_life(life_id: int) -> void:
 	if _is_host or not _is_active or _local_identity.is_empty():
@@ -457,6 +491,7 @@ func _rpc_assign_life(life_id: int) -> void:
 	_local_identity["life_id"] = life_id
 	identity_updated.emit(get_local_identity())
 
+## 客户端接收权威端对命令的结果反馈。
 @rpc("authority", "call_remote", "reliable")
 func _rpc_command_result(result: Dictionary) -> void:
 	if _is_host or not _is_active:
@@ -466,6 +501,7 @@ func _rpc_command_result(result: Dictionary) -> void:
 	_command_results.append(result.duplicate(true))
 	command_result.emit(result.duplicate(true))
 
+## 客户端接收高频移动快照；来源必须是房主。
 @rpc("authority", "call_remote", "unreliable_ordered", SNAPSHOT_CHANNEL)
 func _rpc_snapshot_batch(batch: Dictionary) -> void:
 	if _is_host or not _is_active or _local_identity.is_empty():
@@ -476,6 +512,7 @@ func _rpc_snapshot_batch(batch: Dictionary) -> void:
 		return
 	snapshot_batch_received.emit(batch.duplicate(true))
 
+## 客户端接收可靠完整基线，并交给副本安装流程。
 @rpc("authority", "call_remote", "reliable", BASELINE_CHANNEL)
 func _rpc_baseline(baseline: Dictionary) -> void:
 	if _is_host or not _is_active or _local_identity.is_empty():
@@ -500,6 +537,7 @@ func _rpc_baseline(baseline: Dictionary) -> void:
 	_baseline_received_count += 1
 	baseline_received.emit(_received_baseline.duplicate(true))
 
+## 验证 epoch、生命轮次和序列，再把命令放入房主队列。
 func _process_envelope(sender: int, envelope: Dictionary) -> void:
 	var identity: Dictionary = {}
 	if _peer_identities.has(sender):
@@ -560,6 +598,7 @@ func _process_envelope(sender: int, envelope: Dictionary) -> void:
 	if sender != SERVER_PEER_ID:
 		_rpc_command_result.rpc_id(sender, accepted)
 
+## 记录命令拒绝，并向发送者反馈具体原因。
 func _reject(sender: int, base: Dictionary, reason: String) -> void:
 	var rejected := base.duplicate(true)
 	rejected["accepted"] = false
@@ -570,6 +609,7 @@ func _reject(sender: int, base: Dictionary, reason: String) -> void:
 	if sender != SERVER_PEER_ID:
 		_rpc_command_result.rpc_id(sender, rejected)
 
+## 记录不合法或过期的基线，保持已安装状态不变。
 func _reject_baseline(reason: String, tick: int) -> void:
 	_baseline_rejections[reason] = int(_baseline_rejections.get(reason, 0)) + 1
 	var result := {
@@ -580,6 +620,7 @@ func _reject_baseline(reason: String, tick: int) -> void:
 	}
 	baseline_rejected.emit(result)
 
+## 生成稳定玩家身份、席位及仅用于重连的凭据。
 func _make_identity(peer_id: int, seat: int, life_id: int, player_serial: int) -> Dictionary:
 	return {
 		"player_id": "player_%d" % player_serial,
@@ -589,10 +630,12 @@ func _make_identity(peer_id: int, seat: int, life_id: int, player_serial: int) -
 		"life_id": life_id,
 	}
 
+## 生成不可预测的重连令牌；不放进广播快照。
 func _new_reconnect_token() -> String:
 	var bytes: PackedByteArray = Crypto.new().generate_random_bytes(32)
 	return bytes.hex_encode() if bytes.size() == 32 else ""
 
+## 查找未占用且未保留的最低席位。
 func _free_seat() -> int:
 	for seat in range(2, _max_seats + 1):
 		var used := false
@@ -609,6 +652,7 @@ func _free_seat() -> int:
 		if not used: return seat
 	return 0
 
+## 为新玩家分配席位与身份；满房时返回 room_full。
 func _accept_fresh_join(peer_id: int) -> void:
 	if not _accept_fresh_joins:
 		_reject_join(peer_id, "match_ended")
@@ -634,6 +678,7 @@ func _accept_fresh_join(peer_id: int) -> void:
 	_rpc_assign_identity.rpc_id(peer_id, identity.duplicate(true))
 	player_joined.emit(peer_id, String(player_id))
 
+## 验证重连令牌和保留席位，恢复原玩家身份。
 func _accept_resume(peer_id: int, resume: Dictionary) -> void:
 	var player_id := StringName(String(resume.get("player_id", "")))
 	var token := String(resume.get("reconnect_token", ""))
@@ -662,12 +707,14 @@ func _accept_resume(peer_id: int, resume: Dictionary) -> void:
 	_rpc_assign_identity.rpc_id(peer_id, identity.duplicate(true))
 	player_resumed.emit(peer_id, String(player_id))
 
+## 可靠发送加入失败原因，并安排断开临时连接。
 func _reject_join(peer_id: int, reason: String) -> void:
 	_rpc_join_rejected.rpc_id(peer_id, reason)
 	# Give the reliable reason a chance to leave. The pending eviction belongs
 	# to this session and is discarded if the peer leaves or the session resets.
 	_rejected_peers[peer_id] = Time.get_ticks_msec() + 200
 
+## 完成拒绝消息传输后断开无身份 peer。
 func _disconnect_rejected_peer(peer_id: int) -> void:
 	if not _is_host or not is_active() or _peer_identities.has(peer_id):
 		return
@@ -675,6 +722,7 @@ func _disconnect_rejected_peer(peer_id: int) -> void:
 	if peer != null:
 		peer.disconnect_peer(peer_id)
 
+## 绑定 Godot ENet 的连接与断开事件到会话处理函数。
 func _connect_transport_signals() -> void:
 	var api: MultiplayerAPI = multiplayer
 	if not api.peer_connected.is_connected(_on_peer_connected):
@@ -688,11 +736,13 @@ func _connect_transport_signals() -> void:
 	if not api.server_disconnected.is_connected(_on_server_disconnected):
 		api.server_disconnected.connect(_on_server_disconnected)
 
+## 房主暂存新连接，等待其加入握手。
 func _on_peer_connected(peer_id: int) -> void:
 	if not _is_host or not _is_active or peer_id == SERVER_PEER_ID:
 		return
 	_pending_peers[peer_id] = Time.get_ticks_msec() + JOIN_HANDSHAKE_MSEC
 
+## 房主处理掉线：保留席位与角色，直到重连窗口结束。
 func _on_peer_disconnected(peer_id: int) -> void:
 	if not _is_host:
 		return
@@ -718,10 +768,12 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	}
 	player_left.emit(peer_id, player_id)
 
+## 客户端连接建立后发送加入或重连申请。
 func _on_connected_to_server() -> void:
 	_was_connected = true
 	_rpc_join_request.rpc_id(SERVER_PEER_ID, _requested_resume.duplicate(true))
 
+## 客户端连接失败时清理状态并报告原因。
 func _on_connection_failed() -> void:
 	if _is_host:
 		return
@@ -733,11 +785,13 @@ func _on_connection_failed() -> void:
 	_last_close_reason = "connection_failed"
 	join_failed.emit("connection_failed")
 
+## 客户端检测房主离开并结束本地会话。
 func _on_server_disconnected() -> void:
 	if _is_host:
 		return
 	_handle_server_disconnect("server_disconnected")
 
+## 推进握手超时、拒绝连接断开与保留席位到期检查。
 func _process(_delta: float) -> void:
 	if _is_active and _is_host:
 		expire_reserved_players()
@@ -763,6 +817,7 @@ func _process(_delta: float) -> void:
 	if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		_handle_server_disconnect("connection_lost")
 
+## 统一处理客户端失去房主连接的清理与通知。
 func _handle_server_disconnect(reason: String) -> void:
 	if _is_host or not _is_active:
 		return
@@ -772,6 +827,7 @@ func _handle_server_disconnect(reason: String) -> void:
 	_last_close_reason = reason
 	_emit_session_closed()
 
+## 释放底层 ENet peer，停止继续收发 RPC。
 func _close_transport() -> void:
 	if not is_inside_tree():
 		return
@@ -782,12 +838,14 @@ func _close_transport() -> void:
 	peer.close()
 	api.multiplayer_peer = null
 
+## 只发出一次会话关闭信号，避免重复清理。
 func _emit_session_closed() -> void:
 	if _closed_emitted:
 		return
 	_closed_emitted = true
 	session_closed.emit()
 
+## 清空本局身份、序列、队列和基线统计。
 func _reset_state() -> void:
 	_match_epoch = 0
 	_max_seats = MAX_SEATS
@@ -817,10 +875,12 @@ func _reset_state() -> void:
 	_last_close_reason = ""
 	_closed_emitted = false
 
+## 节点离开场景树时关闭网络资源。
 func _exit_tree() -> void:
 	if _is_active:
 		stop()
 
+## 房主通过可靠通道广播战斗检查点。
 func broadcast_combat_state(packet: Dictionary) -> int:
 	if not _is_host or not is_active():
 		return ERR_UNCONFIGURED
@@ -829,6 +889,7 @@ func broadcast_combat_state(packet: Dictionary) -> int:
 	_rpc_combat_state.rpc(packet)
 	return OK
 
+## 客户端接收房主可靠战斗检查点。
 @rpc("authority", "call_remote", "reliable", BASELINE_CHANNEL)
 func _rpc_combat_state(packet: Dictionary) -> void:
 	if _is_host or not is_active() or multiplayer.get_remote_sender_id() != SERVER_PEER_ID:

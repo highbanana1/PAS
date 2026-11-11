@@ -1,3 +1,4 @@
+## 霰弹枪联机双进程脚本：房主生成并裁决五颗弹丸，客户端验证权威同步。
 extends SceneTree
 const Session = preload("res://scene/script/network/network_session.gd")
 const Bridge = preload("res://scene/script/network/match_network_bridge.gd")
@@ -8,18 +9,23 @@ var folder: String
 var role: String
 var host_id: String
 var target
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void: run.call_deferred()
+## 写入供另一进程读取的 JSON 协调文件。
 func write(name: String, data: Dictionary) -> void:
 	var f := FileAccess.open(folder.path_join(name + ".tmp"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(data)); f.close()
 	DirAccess.rename_absolute(folder.path_join(name + ".tmp"), folder.path_join(name))
+## 读取协调文件；尚未出现或内容无效时返回空字典。
 func read(name: String) -> Dictionary:
 	var path := folder.path_join(name)
 	if not FileAccess.file_exists(path): return {}
 	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return v if v is Dictionary else {}
+## 创建并挂载简化测试角色，供权威和副本测试。
 func make_actor(pos: Vector2):
 	var a = Actor.new(); a.position = pos; root.add_child(a); return a
+## 读取进程角色并分派对应情景；以退出码报告成功或失败。
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	role = args[0]; folder = args[1]
@@ -39,6 +45,7 @@ func run() -> void:
 		var ready := read("ready.json"); host_id = ready.host_id
 		session.join("127.0.0.1", int(ready.port)); bridge.configure(session)
 		await run_client()
+## 创建权威枪械情景，记录弹丸、命中和伤害结果。
 func run_host() -> void:
 	var deadline := Time.get_ticks_msec() + 18000
 	var phase := 0
@@ -57,6 +64,7 @@ func run_host() -> void:
 			session.stop(); quit(0); return
 	write("host_error.json", {"error":"timeout","phase":phase,"health":target.real_hp})
 	session.stop(); quit(1)
+## 连接后发送开火意图并核对客户端收到的弹丸快照。
 func run_client() -> void:
 	var deadline := Time.get_ticks_msec() + 16000
 	var phase := 0

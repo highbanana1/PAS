@@ -1,20 +1,26 @@
+## 比赛生命周期：验证开局名额、截止时间、撤离优先级和结束条件。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const MatchLifecycle = preload("res://scene/script/network/match_lifecycle.gd")
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 生成稳定玩家 ID 列表，避免测试依赖随机身份。
 func ids(prefix: String, count: int) -> Array[String]:
 	var result: Array[String] = []
 	for index in range(count): result.append("%s%d" % [prefix, index])
 	return result
 
+## 构造受控的星星与撤离结果输入。
 func extraction(star_ids: Array, consumed: Array = [], winners: Array = []) -> Dictionary:
 	var stars: Dictionary = {}
 	var results: Dictionary = {}
@@ -24,6 +30,7 @@ func extraction(star_ids: Array, consumed: Array = [], winners: Array = []) -> D
 		results[player_id] = "extracted"
 	return {"stars": stars, "results": results}
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证开局名额、截止时间、撤离优先级和结束条件。
 func run() -> void:
 	test_opening_quota()
 	test_late_join_freeze()
@@ -35,6 +42,7 @@ func run() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 验证星星名额按开局人数冻结。
 func test_opening_quota() -> void:
 	for count in [1, 4, 5, 8, 16]:
 		var match_state = MatchLifecycle.new()
@@ -56,6 +64,7 @@ func test_opening_quota() -> void:
 	check(not MatchLifecycle.new().start(["a", "a"], ["s"], 0),
 		"Duplicate opening identities are rejected")
 
+## 验证中途加入不增加已冻结的星星名额。
 func test_late_join_freeze() -> void:
 	var match_state = MatchLifecycle.new()
 	check(match_state.start(ids("p", 4), ["s0"], 10), "Four players start")
@@ -70,6 +79,7 @@ func test_late_join_freeze() -> void:
 	check(String(match_state.get_state().results.get("late", "")) == "loss",
 		"Removal records a permanent loss")
 
+## 验证同帧撤离完成先于整局截止结算。
 func test_same_tick_extraction_before_time_limit() -> void:
 	var match_state = MatchLifecycle.new()
 	check(match_state.configure(2), "A short clock can be configured for a test")
@@ -85,6 +95,7 @@ func test_same_tick_extraction_before_time_limit() -> void:
 	check(int(state.end_tick) == 102 and int(state.consumed_stars) == 1,
 		"Ending uses the authority tick and exact consumed supply")
 
+## 验证超时结束只结算一次。
 func test_timeout_and_idempotency() -> void:
 	var match_state = MatchLifecycle.new()
 	check(match_state.configure(2) and match_state.start(["p0"], ["s0"], 7),
@@ -103,6 +114,7 @@ func test_timeout_and_idempotency() -> void:
 	check(not match_state.record_join(&"new") and not match_state.record_extracted(&"p0"),
 		"An ended match rejects late entrants and outcome changes")
 
+## 验证星星耗尽时结束及成功者进入观战。
 func test_early_star_exhaustion_and_winner_departure() -> void:
 	var match_state = MatchLifecycle.new()
 	check(match_state.start(["winner", "other"], ["s0"], 0), "Two contenders start")
@@ -117,6 +129,7 @@ func test_early_star_exhaustion_and_winner_departure() -> void:
 		and String(state.end_reason) == "all_stars_consumed",
 		"The winner stays recorded while remaining contenders fail")
 
+## 验证死亡等待与断线保留者仍计入参赛者。
 func test_all_left_but_dead_and_reserved_stay() -> void:
 	var match_state = MatchLifecycle.new()
 	check(match_state.start(["alive", "dead", "reserved"], ["s0"], 0),
@@ -132,6 +145,7 @@ func test_all_left_but_dead_and_reserved_stay() -> void:
 		and int(state.results.size()) == 3,
 		"Every removed contender is failed once")
 
+## 验证返回快照隔离内部状态并拒绝非法输入。
 func test_snapshot_isolation_and_invalid_input() -> void:
 	var match_state = MatchLifecycle.new()
 	check(not match_state.configure(0), "Nonpositive clock is rejected")

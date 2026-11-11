@@ -35,6 +35,7 @@ var _rejections: Dictionary = {
 	REJECT_NOT_ACTIVE: 0,
 }
 
+## 为新的比赛 epoch 重置副本；旧比赛的快照随后会被拒绝。
 func configure(match_epoch: int) -> void:
 	_match_epoch = match_epoch
 	_last_tick = -1
@@ -47,39 +48,50 @@ func configure(match_epoch: int) -> void:
 	for reason: String in _rejections.keys():
 		_rejections[reason] = 0
 
+## 关闭副本，停止接受后续网络状态。
 func deactivate() -> void:
 	_active = false
 
+## 查询副本当前是否允许接收数据。
 func get_active() -> bool:
 	return _active
 
+## 完整基线到达前不能应用增量快照。
 func has_baseline() -> bool:
 	return _baseline_applied
 
+## 返回成功安装基线的次数，便于验证重连流程。
 func get_baseline_applied_count() -> int:
 	return _baseline_applied_count
 
+## 返回当前比赛标识，用于隔离不同局的数据。
 func get_match_epoch() -> int:
 	return _match_epoch
 
+## 返回最后成功应用的权威帧号。
 func get_last_tick() -> int:
 	return _last_tick
 
+## 返回成功应用的快照批次数。
 func get_applied_batch_count() -> int:
 	return _applied_batches
 
+## 返回上一批完整快照中的玩家数。
 func get_last_player_count() -> int:
 	return _last_player_count
 
+## 读取一名玩家的副本状态，返回副本以免调用者改动内部数据。
 func get_state(player_id: StringName) -> Dictionary:
 	var key := String(player_id)
 	if not _states.has(key):
 		return {}
 	return (_states[key] as Dictionary).duplicate(true)
 
+## 读取全部玩家的当前副本状态。
 func get_states() -> Dictionary:
 	return _states.duplicate(true)
 
+## 按拒绝原因统计无效或过期数据，供测试与诊断使用。
 func get_rejected_count(reason: String) -> int:
 	return int(_rejections.get(reason, 0))
 
@@ -153,6 +165,7 @@ func apply_batch(batch: Dictionary) -> Dictionary:
 		"player_count": _last_player_count,
 	}
 
+## 校验并复制包内每名玩家的状态；失败时返回错误而不污染副本。
 func _extract_states(players: Dictionary, tick: int) -> Variant:
 	var next_states: Dictionary = {}
 	for raw_id: Variant in players:
@@ -182,6 +195,7 @@ func _extract_states(players: Dictionary, tick: int) -> Variant:
 		next_states[player_id] = copy
 	return next_states
 
+## 记录拒绝计数并返回统一失败结果。
 func _reject(reason: String, tick: int) -> Dictionary:
 	_rejections[reason] = int(_rejections.get(reason, 0)) + 1
 	return {

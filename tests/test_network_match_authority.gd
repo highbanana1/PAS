@@ -1,3 +1,5 @@
+## 比赛权威：验证截止、晚加入和星星供给由房主统一裁决。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const Authority = preload("res://scene/script/network/match_authority.gd")
@@ -6,19 +8,23 @@ const CombatReplica = preload("res://scene/script/network/combat_replica.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 创建位于指定位置的测试角色。
 func actor_at(position: Vector2):
 	var actor = Actor.new()
 	actor.position = position
 	root.add_child(actor)
 	return actor
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证截止、晚加入和星星供给由房主统一裁决。
 func run() -> void:
 	await test_deadline_tie_and_late_join()
 	await test_time_limit_and_no_contenders()
@@ -26,6 +32,7 @@ func run() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 验证撤离截止优先级及晚加入状态。
 func test_deadline_tie_and_late_join() -> void:
 	var authority = Authority.new()
 	authority.configure_extraction(0.05)
@@ -64,6 +71,7 @@ func test_deadline_tie_and_late_join() -> void:
 	owner.free()
 	newcomer.free()
 
+## 验证时间到与无人参赛两种结束条件。
 func test_time_limit_and_no_contenders() -> void:
 	var timed = Authority.new()
 	var player = actor_at(Vector2.ZERO)
@@ -92,6 +100,7 @@ func test_time_limit_and_no_contenders() -> void:
 		"Removing the final contender ends the match")
 	leaving.free()
 
+## 验证地图星星数量必须匹配开局配额。
 func test_map_supply_matches_opening_roster() -> void:
 	var authority = Authority.new()
 	var actors: Array = []

@@ -1,11 +1,17 @@
+## 学习注释：本 SceneTree 测试验证回血物品短按、长按输入；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 var failures: Array[String] = []
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void: run.call_deferred()
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 构造模拟输入动作，测试按键逻辑而不依赖真实键盘。
 func action(name: String, pressed: bool = true) -> InputEventAction:
 	var event := InputEventAction.new(); event.action = name; event.pressed = pressed; return event
+## 组织回血物品短按、长按输入的测试场景，最后根据失败数设置进程退出码。
 func run() -> void:
 	var game = load("res://scene/main.tscn").instantiate(); root.add_child(game); current_scene = game
 	var p = game.get_node("CharacterBody2D"); p.set_physics_process(false)

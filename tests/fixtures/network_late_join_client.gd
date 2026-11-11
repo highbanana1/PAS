@@ -1,3 +1,4 @@
+## 中途加入测试客户端：先取得身份与完整 baseline，再检查后续快照和断线关闭行为。
 extends SceneTree
 
 ## Real Godot late-joining client process for Ticket 02B2A. It joins a host that
@@ -47,9 +48,11 @@ var _presentation_fallback_after_close := ""
 var _actor_authority_error_after_close := -1.0
 var _error := ""
 
+## SceneTree 初始化时延迟启动异步测试，保证根节点已经可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 按命令行参数启动此进程的联机测试流程，并在结束时输出结果。
 func _run() -> void:
 	var args := _parse_args(OS.get_cmdline_user_args())
 	_out_path = String(args.get("out", ""))
@@ -167,6 +170,7 @@ func _run() -> void:
 	await _capture_post_close_state()
 	_finish(0)
 
+## 注入旧 epoch、旧 tick 等无效 baseline，确认客户端拒绝回退状态。
 func _probe_baseline_rejections() -> void:
 	if _baseline.is_empty():
 		return
@@ -187,6 +191,7 @@ func _probe_baseline_rejections() -> void:
 		_baseline_state_stable,
 	])
 
+## 等待服务器分配稳定 player_id，超时作为连接失败。
 func _wait_for_identity() -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		if not _session.get_local_identity().is_empty():
@@ -196,6 +201,7 @@ func _wait_for_identity() -> bool:
 		await create_timer(0.02).timeout
 	return false
 
+## 等待完整权威 baseline 应用后再比较世界状态。
 func _wait_for_baseline() -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		if _bridge.has_baseline():
@@ -205,6 +211,7 @@ func _wait_for_baseline() -> bool:
 		await create_timer(0.01).timeout
 	return false
 
+## 等待 baseline 之后的新快照，证明实时同步继续。
 func _wait_for_higher_tick() -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		if int(_bridge.get_last_snapshot_tick()) > _baseline_tick and _bridge.get_applied_snapshot_count() > 0:
@@ -214,6 +221,7 @@ func _wait_for_higher_tick() -> bool:
 		await create_timer(0.01).timeout
 	return false
 
+## 等待房主关闭会话并确认客户端收到结束事件。
 func _wait_for_close() -> bool:
 	while Time.get_ticks_msec() < _deadline_ms:
 		if _close_observed:
@@ -221,6 +229,7 @@ func _wait_for_close() -> bool:
 		await create_timer(0.01).timeout
 	return false
 
+## 记录会话关闭信号，供异步等待步骤检查。
 func _on_session_closed() -> void:
 	if _close_observed:
 		return
@@ -228,6 +237,7 @@ func _on_session_closed() -> void:
 	_close_observed_ms = Time.get_ticks_msec()
 	_log("session_closed observed")
 
+## 保存断线后的副本状态，检查旧数据是否被清理。
 func _capture_post_close_state() -> void:
 	var elapsed := _close_observed_ms - _progress_sent_ms if _progress_sent_ms > 0 else -1
 	_replica_tick_at_close = int(_bridge.get_last_snapshot_tick())
@@ -273,6 +283,7 @@ func _capture_post_close_state() -> void:
 		elapsed,
 	])
 
+## 收尾并写出状态，再用退出码向父测试报告成功或失败。
 func _finish(code: int) -> void:
 	if _final_identity.is_empty() and _session != null:
 		_final_identity = _session.get_local_identity()
@@ -328,12 +339,14 @@ func _finish(code: int) -> void:
 		_session.stop()
 	quit(code)
 
+## 将多玩家状态逐个转为可比较 JSON。
 func _states_json(states: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	for player_id: Variant in states:
 		result[String(player_id)] = _state_json(states[player_id])
 	return result
 
+## 从客户端副本读取指定玩家位置，用于确认位移收敛。
 func _replica_position(player_id: String) -> Vector2:
 	if _bridge == null or player_id.is_empty():
 		return Vector2.ZERO
@@ -341,6 +354,7 @@ func _replica_position(player_id: String) -> Vector2:
 	var value: Variant = state.get("position", Vector2.ZERO)
 	return value if value is Vector2 else Vector2.ZERO
 
+## 把包含 Vector2 等 Godot 类型的玩家状态转为可比较 JSON。
 func _state_json(state: Dictionary) -> Dictionary:
 	if state.is_empty():
 		return {}
@@ -351,6 +365,7 @@ func _state_json(state: Dictionary) -> Dictionary:
 			result[key] = {"x": value.x, "y": value.y}
 	return result
 
+## 把网络快照批次转为可序列化的测试记录。
 func _batch_json(batch: Dictionary) -> Dictionary:
 	if batch.is_empty():
 		return {}
@@ -365,6 +380,7 @@ func _batch_json(batch: Dictionary) -> Dictionary:
 		result["players"][String(player_id)] = _state_json(players[player_id])
 	return result
 
+## 解析测试进程的命令行参数，取得端口和结果文件路径。
 func _parse_args(args: PackedStringArray) -> Dictionary:
 	var result: Dictionary = {}
 	for raw: String in args:
@@ -374,6 +390,7 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 			result[split[0]] = split[1]
 	return result
 
+## 向进程日志写入诊断消息，帮助定位异步失败步骤。
 func _log(message: String) -> void:
 	var line := "[%d] CLIENT %s" % [Time.get_ticks_msec(), message]
 	print(line)
@@ -391,6 +408,7 @@ func _log(message: String) -> void:
 	file.store_line(line)
 	file.close()
 
+## 把结构化结果写为 JSON，供父测试进程断言。
 func _write_json(path: String, data: Dictionary) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

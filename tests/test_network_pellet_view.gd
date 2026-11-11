@@ -1,14 +1,19 @@
+## 弹丸视觉副本：验证客户端弹丸显示响应权威事件而不自行决定伤害。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(('PASS: ' if ok else 'FAIL: ') + label)
 	if not ok: failures.append(label)
 
+## 依次建立场景与会话，执行本文件的网络断言。关键断言：验证客户端弹丸显示响应权威事件而不自行决定伤害。
 func _run() -> void:
 	var script = load('res://scene/script/network/pellet_view.gd')
 	check(script != null, 'Network pellet presentation is loadable')

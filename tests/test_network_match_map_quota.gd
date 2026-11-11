@@ -1,3 +1,5 @@
+## 地图星星配额：验证场景候选星星按开局人数启用且未使用候选点隐藏。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const Session = preload("res://scene/script/network/network_session.gd")
@@ -8,13 +10,16 @@ const Table = preload("res://scene/script/wtable.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证场景候选星星按开局人数启用且未使用候选点隐藏。
 func run() -> void:
 	var map := Node2D.new()
 	root.add_child(map)

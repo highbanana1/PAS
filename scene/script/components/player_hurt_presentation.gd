@@ -1,3 +1,5 @@
+## 玩家专用受击表现：闪白、后仰和闪烁，不改变角色位置。
+
 class_name PlayerHurtPresentation
 extends Node2D
 const Context = preload("res://scene/script/combat/attack_context.gd")
@@ -16,6 +18,7 @@ var _flash_material: ShaderMaterial
 var _age: float = 0.0
 var _lean_sign: float = -1.0
 
+## 绑定玩家、受击结果信号与动画精灵。
 func configure(actor: Node2D, receiver: Node, sprite: AnimatedSprite2D) -> void:
 	if is_instance_valid(_receiver) and _receiver.attack_received.is_connected(_on_attack_received):
 		_receiver.attack_received.disconnect(_on_attack_received)
@@ -38,6 +41,7 @@ func configure(actor: Node2D, receiver: Node, sprite: AnimatedSprite2D) -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	hide()
 
+## 未被格挡且造成伤害时启动玩家闪白、后仰与闪烁。
 func _on_attack_received(context: RefCounted, result: int) -> void:
 	if result != Context.Result.DAMAGED or not is_instance_valid(_actor) or _actor.get("is_dead") == true: return
 	if not is_instance_valid(_sprite): return
@@ -53,6 +57,7 @@ func _on_attack_received(context: RefCounted, result: int) -> void:
 	show()
 	queue_redraw()
 
+## 每个渲染帧推进输入或视觉状态；不承担权威伤害结算。
 func _process(delta: float) -> void:
 	if not is_playing: return
 	if not is_instance_valid(_actor) or not is_instance_valid(_sprite) or _actor.get("is_dead") == true:
@@ -71,6 +76,7 @@ func _process(delta: float) -> void:
 	_sprite.self_modulate = color
 	queue_redraw()
 
+## 清除临时状态并恢复初值，供复活或重新开局调用。
 func reset_state() -> void:
 	if is_playing and is_instance_valid(_sprite):
 		_sprite.material = _rest_material
@@ -80,6 +86,7 @@ func reset_state() -> void:
 	hide()
 	queue_redraw()
 
+## 根据当前状态绘制像素效果；状态变化后需请求重绘。
 func _draw() -> void:
 	if not is_playing or _age >= 0.12: return
 	var scale_factor := maxf(absf(global_scale.x), 0.001)
@@ -91,5 +98,6 @@ func _draw() -> void:
 		draw_line(start, end, Color(0.02, 0.02, 0.03, 1.0 - progress), 4.0 / scale_factor)
 		draw_line(start, end, Color(1.0, 1.0, 1.0, 1.0 - progress), 1.5 / scale_factor)
 
+## 节点离开场景树时解除绑定，避免悬挂信号或状态。
 func _exit_tree() -> void:
 	reset_state()

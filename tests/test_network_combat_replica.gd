@@ -1,12 +1,18 @@
+## 可靠战斗副本：验证生命与战斗修订号单调前进；过期包不能覆盖新状态。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 const Replica = preload("res://scene/script/network/combat_replica.gd")
 var failures: Array[String] = []
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void: run.call_deferred()
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
+## 构造指定帧和修订号的战斗检查点。
 func packet(tick: int, revision: int, alive: bool) -> Dictionary:
 	return {"match_epoch":303,"server_tick":tick,"players":{"target":{"health":31 if alive else 0,"dead":not alive}},"combat":{"server_tick":tick,"revision":revision,"projectiles":[{"shot_id":1,"pellet_id":0,"position":Vector2.ZERO}] if alive else [],"events":[{"event_id":revision,"type":"shot_spawned" if alive else "pellet_removed","shot_id":1,"pellet_id":0}]}}
+## 执行本文件的完整情境并输出统一结果。关键断言：验证生命与战斗修订号单调前进；过期包不能覆盖新状态。
 func run() -> void:
 	var r = Replica.new(); r.configure(303)
 	var spawn := packet(10,1,true)

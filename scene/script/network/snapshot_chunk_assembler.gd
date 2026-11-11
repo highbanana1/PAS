@@ -16,6 +16,7 @@ var _chunk_count: int = 0
 var _player_count: int = 0
 var _chunks: Dictionary = {}
 
+## 清空未收齐的分片；换房间或安装新基线时必须调用，避免跨对局拼接。
 func reset() -> void:
 	_pending_tick = -1
 	_pending_epoch = -1
@@ -75,12 +76,15 @@ func push(packet: Dictionary) -> Dictionary:
 	return {"complete": true, "reason": RESULT_COMPLETE, "tick": tick,
 		"batch": batch}
 
+## 返回当前等待补齐的权威帧号；-1 表示没有待处理帧。
 func get_pending_tick() -> int:
 	return _pending_tick
 
+## 返回已接收的分片数，供网络诊断与测试观察。
 func get_pending_chunk_count() -> int:
 	return _chunks.size()
 
+## 开始收集一个新帧，同时丢弃旧帧的残留分片。
 func _start_tick(tick: int, epoch: int, count: int, player_count: int) -> void:
 	_pending_tick = tick
 	_pending_epoch = epoch
@@ -88,5 +92,6 @@ func _start_tick(tick: int, epoch: int, count: int, player_count: int) -> void:
 	_player_count = player_count
 	_chunks.clear()
 
+## 统一构造结果；未完成时不给调用者任何部分玩家状态。
 func _result(complete: bool, reason: String, tick: int) -> Dictionary:
 	return {"complete": complete, "reason": reason, "tick": tick, "batch": {}}

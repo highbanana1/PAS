@@ -1,30 +1,38 @@
+## 撤离权威规则：验证拾星、交付、死亡取消、伤害不中断及同帧胜负优先级。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const Authority = preload("res://scene/script/network/match_authority.gd")
 const Actor = preload("res://tests/fixtures/network_combat_actor.gd")
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok: failures.append(label)
 
+## 创建位于指定位置的测试角色。
 func actor_at(position: Vector2):
 	var actor = Actor.new()
 	actor.position = position
 	root.add_child(actor)
 	return actor
 
+## 从权威状态中读取指定星星。
 func star(authority, id: String = "s1") -> Dictionary:
 	return authority.get_extraction_state().get("stars", {}).get(id, {})
 
+## 构造携带修订号的撤离意图，模拟客户端请求。
 func command(type: String, id: String, revision: int) -> Dictionary:
 	var result := {"type": type, "expected_revision": revision}
 	result["star_id" if type == "star_pickup" else "point_id"] = id
 	return result
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证拾星、交付、死亡取消、伤害不中断及同帧胜负优先级。
 func run() -> void:
 	check(int(Authority.new().get_extraction_state().duration_ticks) == 1800,
 		"Default extraction countdown is exactly thirty seconds")
@@ -34,6 +42,7 @@ func run() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 验证拾取、交付、死亡掉落和复活后再次参与。
 func test_pickup_delivery_death_and_revival() -> void:
 	var a = Authority.new()
 	check(a.configure_extraction(0.1), "Host configures a six-tick extraction window")
@@ -77,6 +86,7 @@ func test_pickup_delivery_death_and_revival() -> void:
 	check(String(star(a).owner) == "p1", "Caller cannot mutate the authoritative star snapshot")
 	p1.free(); p2.free()
 
+## 验证普通受伤不重置撤离读秒。
 func test_damage_does_not_cancel() -> void:
 	var a = Authority.new()
 	a.configure_extraction(0.05)
@@ -93,6 +103,7 @@ func test_damage_does_not_cancel() -> void:
 		"Nonlethal damage does not interrupt extraction")
 	actor.free()
 
+## 验证同帧致死攻击与倒计时完成时撤离优先。
 func test_deadline_wins_same_tick_melee() -> void:
 	var a = Authority.new()
 	a.configure_extraction(0.05)

@@ -1,12 +1,16 @@
+## 学习注释：本 SceneTree 测试验证弹丸碰撞后销毁和命中；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 
 # Real collision regression: world hits must free the projectile without
 # losing enemy damage or destroying a shot against its own shooter.
 var failures: Array[String] = []
 
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(condition: bool, message: String) -> void:
 	if condition:
 		print("PASS: " + message)
@@ -14,12 +18,14 @@ func check(condition: bool, message: String) -> void:
 		failures.append(message)
 		push_error("FAIL: " + message)
 
+## 实例化带初始位置的弹丸，供碰撞场景复用。
 func make_bullet(at_position: Vector2) -> Node2D:
 	var bullet: Node2D = load("res://scene/bullet.tscn").instantiate()
 	bullet.position = at_position
 	root.add_child(bullet)
 	return bullet
 
+## 组织弹丸碰撞后销毁和命中的测试场景，最后根据失败数设置进程退出码。
 func _run() -> void:
 	var wall := StaticBody2D.new()
 	wall.collision_layer = 1

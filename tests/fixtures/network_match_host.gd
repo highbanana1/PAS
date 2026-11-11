@@ -1,3 +1,4 @@
+## 移动联机测试房主：负责权威角色、地形、命令校验和客户端最终状态对齐。
 extends SceneTree
 
 ## Real Godot process that hosts the Ticket 02B1 scenario. NetworkSession owns
@@ -50,9 +51,11 @@ var _motion_mode := false
 var _error := ""
 var _exit_code := 0
 
+## 延迟启动异步测试，使 SceneTree 根节点和定时器先初始化。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 按命令行参数启动此进程的测试流程并写出最终结果。
 func _run() -> void:
 	var args := _parse_args(OS.get_cmdline_user_args())
 	_out_path = String(args.get("out", ""))
@@ -144,6 +147,7 @@ func _run() -> void:
 	_log("listening on ephemeral port %d epoch %d" % [_session.get_port(), _session.get_match_epoch()])
 	await _run_session()
 
+## 创建最小物理地形，确保真实角色运动有碰撞参考。
 func _create_floor() -> void:
 	var floor := StaticBody2D.new()
 	floor.name = "FixtureFloor"
@@ -157,6 +161,7 @@ func _create_floor() -> void:
 	floor.add_child(shape)
 	root.add_child(floor)
 
+## 建立 ENet 会话、绑定角色并按计划推进测试。
 func _run_session() -> void:
 	while Time.get_ticks_msec() < _deadline_ms:
 		var now := Time.get_ticks_msec()
@@ -196,6 +201,7 @@ func _run_session() -> void:
 	_session.stop()
 	quit(_exit_code)
 
+## 按权威时钟触发移动和命令校验步骤。
 func _tick_scenario(now: int) -> void:
 	var elapsed := now - _scenario_start_ms
 	if _motion_mode:
@@ -227,6 +233,7 @@ func _tick_scenario(now: int) -> void:
 ## Presentation scenario: the host holds still after a short authoritative move
 ## so the client can prove prediction, interpolation and error convergence on a
 ## stable final authority state. No fixture actor is killed in this mode.
+## 推进预测与远端插值观察期，维持目标 tick。
 func _tick_motion_scenario(elapsed: int) -> void:
 	var now := Time.get_ticks_msec()
 	if elapsed <= 500:
@@ -242,11 +249,13 @@ func _tick_motion_scenario(elapsed: int) -> void:
 		_target_sent = target_error == OK
 		_log("motion target tick %d announced to peer %d: %s" % [_target_tick, _client_peer_id, "ok" if _target_sent else "error %d" % target_error])
 
+## 让房主自身也走命令入口，验证房主没有绕过裁决。
 func _send_host_command(command: Dictionary) -> void:
 	var sequence: int = _bridge.submit_command(command)
 	if sequence > 0:
 		_host_commands_sent += 1
 
+## 记录新连接与稳定玩家身份的绑定。
 func _on_player_joined(peer_id: int, player_id: String) -> void:
 	if peer_id <= 1 or _client_peer_id > 0:
 		return
@@ -258,6 +267,7 @@ func _on_player_joined(peer_id: int, player_id: String) -> void:
 	_remote_id = player_id
 	_log("remote peer %d bound to %s at %s" % [peer_id, player_id, _remote_spawn])
 
+## 记录命令被接受或拒绝的原因供安全断言。
 func _on_command_result(result: Dictionary) -> void:
 	if not bool(result.get("accepted", false)):
 		return
@@ -274,6 +284,7 @@ func _on_command_result(result: Dictionary) -> void:
 	})
 	_log("forged claim recorded: actual=%s claimed=%s" % [actual, claimed])
 
+## 记录客户端已捕获最终结果及其 tick。
 func _on_client_done_received(tick: int) -> void:
 	if _client_done:
 		return
@@ -281,6 +292,7 @@ func _on_client_done_received(tick: int) -> void:
 	_client_done_tick = tick
 	_log("client replica done at tick %d" % tick)
 
+## 完成结束握手后等待客户端正常断开。
 func _wait_for_client_disconnect() -> void:
 	var deadline := Time.get_ticks_msec() + 2500
 	while Time.get_ticks_msec() < deadline:
@@ -288,6 +300,7 @@ func _wait_for_client_disconnect() -> void:
 			return
 		await create_timer(0.02).timeout
 
+## 汇总房主权威状态与跨进程观察，写给父测试断言。
 func _write_result(ok: bool) -> void:
 	var host_identity: Dictionary = _session.get_local_identity()
 	var host_id := String(host_identity.get("player_id", ""))
@@ -334,6 +347,7 @@ func _write_result(ok: bool) -> void:
 	}
 	_write_json(_out_path, data)
 
+## 把 Godot 玩家状态转换为可比较的 JSON 值。
 func _state_json(state: Dictionary) -> Dictionary:
 	if state.is_empty():
 		return {}
@@ -344,6 +358,7 @@ func _state_json(state: Dictionary) -> Dictionary:
 			result[key] = _vector_json(value)
 	return result
 
+## 把快照批次转换为跨进程可比较的 JSON 记录。
 func _batch_json(batch: Dictionary) -> Dictionary:
 	if batch.is_empty():
 		return {}
@@ -357,9 +372,11 @@ func _batch_json(batch: Dictionary) -> Dictionary:
 		result["players"][String(player_id)] = _state_json(players[player_id])
 	return result
 
+## 把 Vector2 转为 JSON 坐标字段。
 func _vector_json(value: Vector2) -> Dictionary:
 	return {"x": value.x, "y": value.y}
 
+## 初始化或连接失败时提前写明原因并退出。
 func _fail_early(code: int) -> void:
 	_log("failing early: " + _error)
 	if not _ready_path.is_empty():
@@ -368,6 +385,7 @@ func _fail_early(code: int) -> void:
 		_write_json(_out_path, {"ok": false, "error": _error})
 	quit(code)
 
+## 解析端口、角色和输出文件等命令行参数。
 func _parse_args(args: PackedStringArray) -> Dictionary:
 	var result: Dictionary = {}
 	for raw: String in args:
@@ -377,6 +395,7 @@ func _parse_args(args: PackedStringArray) -> Dictionary:
 			result[split[0]] = split[1]
 	return result
 
+## 记录异步步骤和异常供父测试诊断。
 func _log(message: String) -> void:
 	var line := "[%d] HOST %s" % [Time.get_ticks_msec(), message]
 	print(line)
@@ -394,6 +413,7 @@ func _log(message: String) -> void:
 	file.store_line(line)
 	file.close()
 
+## 将结构化测试结果写为 JSON 文件。
 func _write_json(path: String, data: Dictionary) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

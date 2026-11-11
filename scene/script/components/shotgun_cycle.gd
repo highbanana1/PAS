@@ -1,3 +1,5 @@
+## 霰弹枪射击周期：用上膛表现控制下一次开火时机。
+
 extends Node2D
 ## Cosmetic pump/cooldown component for a shotgun.
 ## Controls only its own local position/rotation and the Pump child's position.
@@ -35,6 +37,7 @@ var remaining: float = 0.0
 var cycle_duration: float = DEFAULT_CYCLE_DURATION
 
 
+## 节点进入场景树时取得子节点、连接信号并建立初始状态。
 func _ready() -> void:
 	_rest_body_position = position
 	_rest_body_rotation = rotation
@@ -42,6 +45,7 @@ func _ready() -> void:
 	_apply_rest_pose()
 
 
+## 每个渲染帧推进输入或视觉状态；不承担权威伤害结算。
 func _process(delta: float) -> void:
 	tick(delta)
 
@@ -78,6 +82,7 @@ func tick(delta: float) -> void:
 		if _visual_enabled: _apply_phase(phase)
 
 
+## 查询武器是否仍处于攻击或上膛周期。
 func is_busy() -> bool:
 	return remaining > 0.0
 
@@ -158,6 +163,7 @@ func _apply_phase(phase: float) -> void:
 	_pump.position = Vector2(pump_x, _rest_pump_position.y)
 
 
+## 对动画阶段做平滑插值，避免上膛动作突然变速。
 func _ease_in_out(t: float) -> float:
 	var clamped: float = clampf(t, 0.0, 1.0)
 	return clamped * clamped * (3.0 - 2.0 * clamped)

@@ -1,3 +1,5 @@
+## 重连副本清理：验证离线、过期和恢复时客户端角色状态正确清理。
+## 断言关注外部行为与最终状态，避免依赖私有实现细节。
 extends SceneTree
 
 const Bridge = preload("res://scene/script/network/match_network_bridge.gd")
@@ -5,13 +7,16 @@ const Replica = preload("res://scene/script/network/snapshot_replica.gd")
 
 var failures: Array[String] = []
 
+## SceneTree 初始化后延迟执行测试，使根节点与资源可用。
 func _initialize() -> void:
 	run.call_deferred()
 
+## 打印断言结果并记录失败，最终统一决定退出码。
 func check(value: bool, label: String) -> void:
 	print(("PASS: " if value else "FAIL: ") + label)
 	if not value: failures.append(label)
 
+## 执行本文件的完整情境并输出统一结果。关键断言：验证离线、过期和恢复时客户端角色状态正确清理。
 func run() -> void:
 	var bridge = Bridge.new()
 	root.add_child(bridge)

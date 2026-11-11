@@ -89,6 +89,7 @@ var _baseline_rejections: Dictionary = {}
 var _session_closed: bool = false
 var _combat_active: bool = false
 
+## 连接会话、权威规则和客户端副本，并只在房主创建权威模拟。
 func configure(session_node: Node, authority_instance = null) -> bool:
 	if _configured or not is_instance_valid(session_node):
 		return false
@@ -148,15 +149,19 @@ func configure(session_node: Node, authority_instance = null) -> bool:
 		_on_baseline_received(session.get_baseline())
 	return true
 
+## 判断当前桥接器是否拥有运行权威规则的房主角色。
 func is_host_authority() -> bool:
 	return _host_authority
 
+## 返回房主的权威比赛对象；客户端没有此对象。
 func get_authority():
 	return authority
 
+## 返回只负责弹丸视觉表现的节点。
 func get_pellet_view():
 	return pellet_view
 
+## 返回会话分配给本机的稳定玩家 ID。
 func get_local_player_id() -> StringName:
 	return _local_player_id
 
@@ -202,6 +207,7 @@ func _apply_world_extraction() -> void:
 		var carrier: Node2D = _actors.get(String(star.get("owner", ""))) as Node2D
 		node.apply_network_star(star, carrier)
 
+## 房主按角色与地图实体的距离生成拾星和交付意图。
 func _auto_world_extraction() -> void:
 	if not _host_authority or authority == null: return
 	if not auto_bind_world and String(authority.get_match_state().get("phase", "waiting")) != "running":
@@ -238,12 +244,15 @@ func _auto_world_extraction() -> void:
 					"expected_revision": int(held.get("revision", -1))}):
 					break
 
+## 判断战斗命令与表现是否已启用。
 func is_combat_active() -> bool:
 	return _combat_active and not _session_closed
 
+## 判断会话关闭信号是否已完成处理。
 func is_session_closed() -> bool:
 	return _session_closed
 
+## 检查会话、基线与比赛阶段，决定本机能否提交动作意图。
 func can_submit_command() -> bool:
 	if not _configured or session == null or _session_closed:
 		return false
@@ -255,33 +264,41 @@ func can_submit_command() -> bool:
 		return true
 	return _combat_active
 
+## 判断客户端权威副本是否已经安装完整基线。
 func has_baseline() -> bool:
 	if replica == null:
 		return false
 	return replica.has_baseline()
 
+## 复制最近成功安装的基线，供调试和测试查看。
 func get_last_baseline() -> Dictionary:
 	if _last_baseline.is_empty():
 		return {}
 	return _last_baseline.duplicate(true)
 
+## 返回最近成功安装的基线帧号。
 func get_last_baseline_tick() -> int:
 	return _last_baseline_tick
 
+## 统计已收到的基线次数。
 func get_baseline_received_count() -> int:
 	return _baseline_received_count
 
+## 统计真正被副本接受的基线次数。
 func get_baseline_applied_count() -> int:
 	return _baseline_applied_count
 
+## 统计房主发送基线的次数。
 func get_baseline_sent_count() -> int:
 	return _baseline_sent_count
 
+## 读取房主最近一次发出的基线。
 func get_last_baseline_sent() -> Dictionary:
 	if _last_baseline_sent.is_empty():
 		return {}
 	return _last_baseline_sent.duplicate(true)
 
+## 按原因查询被拒绝的基线数量。
 func get_baseline_rejected_count(reason: String) -> int:
 	return int(_baseline_rejections.get(reason, 0))
 
@@ -304,15 +321,19 @@ func submit_command(command: Dictionary) -> int:
 			client_view.record_local_input(sequence, command)
 	return sequence
 
+## 提交移动方向意图，不允许客户端直接指定最终位置。
 func submit_move(direction: Vector2) -> int:
 	return submit_command({"type": "move", "direction": direction})
 
+## 提交一次跳跃意图，由房主校验能否跳跃。
 func submit_jump() -> int:
 	return submit_command({"type": "jump"})
 
+## 提交冲刺意图和方向，由权威规则判定。
 func submit_dash(direction: Vector2) -> int:
 	return submit_command({"type": "dash", "direction": direction})
 
+## 提交挥剑方向与动作 ID，命中仍由房主裁决。
 func submit_sword(direction: Vector2, action_id: int = -1) -> int:
 	var use_action := action_id
 	if use_action <= 0:
@@ -320,6 +341,7 @@ func submit_sword(direction: Vector2, action_id: int = -1) -> int:
 		use_action = _next_sword_action_id
 	return submit_command({"type": "sword", "direction": direction, "action_id": use_action})
 
+## 提交格挡开关和朝向，蓝条由权威规则计算。
 func submit_guard(enabled: bool, direction: Vector2 = Vector2.ZERO) -> int:
 	return submit_command({"type": "guard", "enabled": enabled, "direction": direction})
 
@@ -335,24 +357,29 @@ func submit_pickup(item_id: int, expected_revision: int = -1) -> int:
 	return submit_command({"type": "pickup", "item_id": item_id,
 		"expected_revision": revision})
 
+## 从房主权威或客户端副本读取星星与撤离点状态。
 func get_extraction_state() -> Dictionary:
 	if _session_closed: return {}
 	if _host_authority:
 		return authority.get_extraction_state() if authority != null else {}
 	return combat_replica.get_extraction()
 
+## 读取比赛阶段、时间、名额和结算结果。
 func get_match_state() -> Dictionary:
 	if _session_closed: return {}
 	if _host_authority:
 		return authority.get_match_state() if authority != null else {}
 	return combat_replica.get_match()
 
+## 仅房主可冻结开局名额并启动权威比赛计时。
 func start_match(duration_ticks: int = 36000) -> bool:
 	return _host_authority and authority != null and authority.start_match(duration_ticks)
 
+## 按稳定 ID 读取一颗星星的当前状态。
 func get_star(star_id: StringName) -> Dictionary:
 	return get_extraction_state().get("stars", {}).get(String(star_id), {})
 
+## 提交拾星意图和所见修订号，避免重复拾取。
 func submit_star_pickup(star_id: StringName, expected_revision: int = -1) -> int:
 	var revision := expected_revision
 	if revision < 0: revision = int(get_star(star_id).get("revision", -1))
@@ -360,6 +387,7 @@ func submit_star_pickup(star_id: StringName, expected_revision: int = -1) -> int
 	return submit_command({"type": "star_pickup", "star_id": String(star_id),
 		"expected_revision": revision})
 
+## 提交向撤离点交星的意图，房主验证归属与占用。
 func submit_star_delivery(point_id: StringName, expected_revision: int = -1) -> int:
 	var revision := expected_revision
 	if revision < 0:
@@ -379,14 +407,17 @@ func submit_star_delivery(point_id: StringName, expected_revision: int = -1) -> 
 func configure_extraction(seconds: float = 30.0) -> bool:
 	return _host_authority and authority != null and authority.configure_extraction(seconds)
 
+## 在房主端登记地图星星，不接受客户端自建实体。
 func register_star(star_id: StringName, position: Vector2) -> bool:
 	return _host_authority and authority != null and authority.register_star(star_id, position)
 
+## 在房主端登记地图撤离点与有效半径。
 func register_extraction_point(point_id: StringName, position: Vector2,
 		radius: float = 48.0) -> bool:
 	return _host_authority and authority != null \
 		and authority.register_extraction_point(point_id, position, radius)
 
+## 提交使用道具的意图；效果由房主物品规则结算。
 func submit_use_item(item_id: int, mode: String, expected_revision: int = -1,
 		amount: float = 0.0) -> int:
 	var revision := expected_revision
@@ -397,6 +428,7 @@ func submit_use_item(item_id: int, mode: String, expected_revision: int = -1,
 	return submit_command({"type": "use_item", "item_id": item_id, "mode": mode,
 		"expected_revision": revision, "amount": amount})
 
+## 读取当前物品修订号，供并发拾取和使用时校验。
 func get_item_revision(item_id: int) -> int:
 	if _session_closed or item_id <= 0:
 		return -1
@@ -406,6 +438,7 @@ func get_item_revision(item_id: int) -> int:
 		return int(authority.get_item(item_id).get("revision", -1))
 	return int(combat_replica.get_item(item_id).get("revision", -1))
 
+## 按 ID 获取一件物品的权威或副本状态。
 func get_item(item_id: int) -> Dictionary:
 	if _session_closed:
 		return {}
@@ -413,6 +446,7 @@ func get_item(item_id: int) -> Dictionary:
 		return authority.get_item(item_id) if authority != null else {}
 	return combat_replica.get_item(item_id)
 
+## 获取地面物品列表供场景表现使用。
 func get_world_items() -> Array:
 	if _session_closed:
 		return []
@@ -426,6 +460,7 @@ func grant_item(player_id: StringName, item_type: Variant, remaining: float, cap
 		return -1
 	return authority.grant_item(player_id, item_type, remaining, capacity)
 
+## 读取一名玩家的格挡状态。
 func get_guard_state(player_id: StringName) -> Dictionary:
 	if _session_closed:
 		return {}
@@ -433,6 +468,7 @@ func get_guard_state(player_id: StringName) -> Dictionary:
 		return authority.get_guard_state(player_id) if authority != null else {}
 	return combat_replica.get_guard(player_id)
 
+## 读取背包与地面物品的整体状态。
 func get_item_state() -> Dictionary:
 	if _session_closed:
 		return {}
@@ -440,6 +476,7 @@ func get_item_state() -> Dictionary:
 		return authority.get_item_state() if authority != null else {}
 	return combat_replica.get_items()
 
+## 读取当前生命轮次，用来识别死亡前的旧输入。
 func get_life_id(player_id: StringName) -> int:
 	if _session_closed:
 		return 0
@@ -448,6 +485,7 @@ func get_life_id(player_id: StringName) -> int:
 		return int(snapshot.get("life_id", 0))
 	return combat_replica.get_life_id(player_id)
 
+## 把稳定玩家 ID 绑定到场景角色，并配置本地输入或远端表现。
 func bind_actor(player_id: StringName, actor: Node, local: bool = false) -> bool:
 	if not _configured or player_id == &"" or not is_instance_valid(actor):
 		return false
@@ -488,15 +526,18 @@ func unbind_actor(actor: Node) -> bool:
 			return _unbind_key(key)
 	return false
 
+## 按玩家 ID 解除角色、预测与表现绑定。
 func unbind_player(player_id: StringName) -> bool:
 	var key := String(player_id)
 	if not _actors.has(key):
 		return false
 	return _unbind_key(key)
 
+## 查询与稳定玩家 ID 对应的场景节点。
 func get_bound_actor(player_id: StringName) -> Node:
 	return _actors.get(String(player_id))
 
+## 统一清理角色映射和表现状态，避免幽灵角色。
 func _unbind_key(key: String) -> bool:
 	if not _actors.has(key):
 		return false
@@ -513,21 +554,25 @@ func _unbind_key(key: String) -> bool:
 			actor.set_authority_controlled(false)
 	return true
 
+## 读取客户端副本中一名玩家的权威状态。
 func get_replica_state(player_id: StringName) -> Dictionary:
 	if replica == null:
 		return {}
 	return replica.get_state(player_id)
 
+## 读取客户端副本中所有玩家的权威状态。
 func get_replica_states() -> Dictionary:
 	if replica == null:
 		return {}
 	return replica.get_states()
 
+## 统计已完整应用的移动快照批次。
 func get_applied_snapshot_count() -> int:
 	if replica == null:
 		return 0
 	return replica.get_applied_batch_count()
 
+## 按原因统计被副本拒绝的快照。
 func get_rejected_snapshot_count(reason: String) -> int:
 	if replica == null:
 		return 0
@@ -540,46 +585,55 @@ func get_client_prediction() -> Dictionary:
 		return {}
 	return client_view.get_local_prediction()
 
+## 读取某玩家经过预测或插值的视觉状态。
 func get_render_state(player_id: StringName) -> Dictionary:
 	if _host_authority or client_view == null:
 		return {}
 	return client_view.get_render_state(player_id)
 
+## 读取全部玩家用于绘制的视觉状态。
 func get_render_states() -> Dictionary:
 	if _host_authority or client_view == null:
 		return {}
 	return client_view.get_render_states()
 
+## 读取某玩家当前应显示的位置。
 func get_render_position(player_id: StringName) -> Vector2:
 	if _host_authority or client_view == null:
 		return Vector2.ZERO
 	return client_view.get_render_position(player_id)
 
+## 统计等待房主确认的本地预测输入。
 func get_pending_input_count() -> int:
 	if _host_authority or client_view == null:
 		return 0
 	return client_view.get_pending_input_count()
 
+## 统计远端角色可用于插值的样本数。
 func get_remote_sample_count(player_id: StringName) -> int:
 	if _host_authority or client_view == null:
 		return 0
 	return client_view.get_remote_sample_count(player_id)
 
+## 统计远端角色实际使用插值的帧数。
 func get_remote_interpolated_frame_count(player_id: StringName) -> int:
 	if _host_authority or client_view == null:
 		return 0
 	return client_view.get_remote_interpolated_frame_count(player_id)
 
+## 统计远端位置需要直接纠正的次数。
 func get_remote_snap_event_count(player_id: StringName) -> int:
 	if _host_authority or client_view == null:
 		return 0
 	return client_view.get_remote_snap_event_count(player_id)
 
+## 说明远端表现未能插值时的回退原因。
 func get_remote_fallback_reason(player_id: StringName) -> String:
 	if _host_authority or client_view == null:
 		return ""
 	return client_view.get_remote_fallback_reason(player_id)
 
+## 返回当前远端视觉时间轴上的帧位置。
 func get_remote_render_tick() -> float:
 	if _host_authority or client_view == null:
 		return 0.0
@@ -592,17 +646,21 @@ func inject_prediction_error(offset: Vector2) -> bool:
 		return false
 	return client_view.inject_prediction_error(offset)
 
+## 返回最近成功应用的快照权威帧号。
 func get_last_snapshot_tick() -> int:
 	if _host_authority:
 		return _last_snapshot_tick
 	return _last_applied_tick
 
+## 复制最近成功应用的完整快照批次。
 func get_last_applied_batch() -> Dictionary:
 	return _last_applied_batch.duplicate(true)
 
+## 返回房主最近发送的移动批次。
 func get_last_snapshot_batch() -> Dictionary:
 	return _last_snapshot_batch.duplicate(true)
 
+## 返回最近生成的分片列表供诊断。
 func get_last_snapshot_fragments() -> Array[Dictionary]:
 	return _last_snapshot_fragments.duplicate(true)
 
@@ -620,27 +678,35 @@ func get_network_metrics() -> Dictionary:
 		"combat_max_packet_bytes": _combat_max_packet_bytes,
 	}
 
+## 读取最近一次命令或数据拒绝信息。
 func get_last_rejection() -> Dictionary:
 	return _last_rejection.duplicate(true)
 
+## 汇总提交、消费和被权威拒绝的命令数。
 func get_command_counts() -> Dictionary:
 	return _command_counts.duplicate(true)
 
+## 返回桥接器收到的本地动作提交次数。
 func get_submitted_command_count() -> int:
 	return _submitted_commands
 
+## 返回房主已交给权威端消费的命令数。
 func get_consumed_command_count() -> int:
 	return _consumed_commands
 
+## 返回被权威规则拒绝的命令数。
 func get_authority_rejected_command_count() -> int:
 	return _authority_rejected_commands
 
+## 返回房主实际推进的固定模拟帧数。
 func get_authority_step_count() -> int:
 	return _authority_steps
 
+## 返回桥接器经历的物理帧数。
 func get_physics_frame_count() -> int:
 	return _physics_frames
 
+## 返回房主已发送的移动快照批次数。
 func get_snapshot_send_count() -> int:
 	return _snapshots_sent
 
@@ -719,6 +785,7 @@ func apply_snapshot_batch(batch: Dictionary) -> Dictionary:
 	replicas_updated.emit(complete_batch.duplicate(true))
 	return result
 
+## 记录基线拒绝原因并通知观察者。
 func _record_baseline_rejection(reason: String, tick: int) -> Dictionary:
 	_baseline_rejections[reason] = int(_baseline_rejections.get(reason, 0)) + 1
 	var result := {
@@ -731,6 +798,7 @@ func _record_baseline_rejection(reason: String, tick: int) -> Dictionary:
 	baseline_rejected.emit(result.duplicate(true))
 	return result
 
+## 每个物理帧分别推进房主模拟或客户端视觉预测。
 func _physics_process(delta: float) -> void:
 	if not _configured or _session_closed or session == null or not session.is_active():
 		return
@@ -742,6 +810,7 @@ func _physics_process(delta: float) -> void:
 	_physics_frames += 1
 	_step_authority(delta)
 
+## 按固定时间步消费命令、推进权威状态并定期发快照。
 func _step_authority(delta: float) -> void:
 	_step_accumulator += maxf(delta, 0.0)
 	var steps := 0
@@ -783,12 +852,14 @@ func _drain_authority_lifecycle() -> void:
 			if player_id != &"" and life_id > 0 and session != null:
 				session.set_player_life(player_id, life_id)
 
+## 把房主权威结果反映到本机角色和地图表现。
 func _apply_authority_domain() -> void:
 	if not _host_authority or authority == null:
 		return
 	for key: String in _actors.keys():
 		_apply_authority_domain_actor(key, _actors[key])
 
+## 把一名角色的权威属性同步到场景节点。
 func _apply_authority_domain_actor(key: String, actor: Node) -> void:
 	if not is_instance_valid(actor) or authority == null:
 		return
@@ -800,6 +871,7 @@ func _apply_authority_domain_actor(key: String, actor: Node) -> void:
 		var snapshot: Dictionary = authority.get_snapshot(StringName(key))
 		actor.apply_authoritative_items(snapshot.get("items", []))
 
+## 从 NetworkSession 取出已验证信封并交给 MatchAuthority。
 func _consume_commands() -> void:
 	var records: Array = session.drain_commands()
 	if not auto_bind_world and String(authority.get_match_state().get("phase", "waiting")) != "running":
@@ -830,6 +902,7 @@ func _consume_commands() -> void:
 		else:
 			_authority_rejected_commands += 1
 
+## 在一致权威帧构建并发送新玩家所需的完整基线。
 func _flush_pending_baselines() -> void:
 	if _pending_baseline_peers.is_empty() or session == null or authority == null:
 		return
@@ -869,6 +942,7 @@ func _build_baseline() -> Dictionary:
 		"combat": authority.get_combat_state(),
 	}
 
+## 定期发送轻量移动快照并记录包体大小。
 func _send_snapshot() -> void:
 	if session == null or authority == null:
 		return
@@ -894,6 +968,7 @@ func _send_snapshot() -> void:
 	_last_snapshot_batch = batch.duplicate(true)
 	_last_snapshot_fragments = fragments.duplicate(true)
 
+## 按字节预算拆分移动快照，确保单包低于 ENet MTU。
 func _fragment_snapshot_batch(batch: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var players_variant: Variant = batch.get("players", null)
@@ -919,6 +994,7 @@ func _fragment_snapshot_batch(batch: Dictionary) -> Array[Dictionary]:
 			chunks.size(), players.size()))
 	return result
 
+## 构建带分片索引、总数和玩家计数的单个网络包。
 func _make_snapshot_fragment(batch: Dictionary, players: Dictionary, index: int,
 		count: int, player_count: int) -> Dictionary:
 	return {
@@ -930,32 +1006,39 @@ func _make_snapshot_fragment(batch: Dictionary, players: Dictionary, index: int,
 		"players": players.duplicate(true),
 	}
 
+## 把会话收到的快照交给分片组装与副本安装流程。
 func _on_snapshot_batch_received(batch: Dictionary) -> void:
 	apply_snapshot_batch(batch)
 
+## 把可靠基线交给客户端副本安装流程。
 func _on_baseline_received(baseline: Dictionary) -> void:
 	apply_baseline(baseline)
 
+## 记录会话层拒绝基线的原因。
 func _on_session_baseline_rejected(result: Dictionary) -> void:
 	var reason := String(result.get("reason", "invalid_baseline"))
 	var tick := int(result.get("tick", -1))
 	_record_baseline_rejection(reason, tick)
 
+## 房主记录新连接，下一次权威步进为它发送完整基线；角色由场景层另行绑定。
 func _on_player_joined(peer_id: int, _player_id: String) -> void:
 	if not _host_authority or peer_id <= 1:
 		return
 	_pending_baseline_peers[peer_id] = true
 
+## 房主暂停断线玩家但保留角色和席位。
 func _on_player_left(peer_id: int, _player_id: String) -> void:
 	_pending_baseline_peers.erase(peer_id)
 	if _host_authority and authority != null and not _player_id.is_empty():
 		authority.suspend_player(StringName(_player_id))
 
+## 房主恢复原玩家并将其列入待发送基线队列。
 func _on_player_resumed(peer_id: int, player_id: String) -> void:
 	if not _host_authority or authority == null: return
 	authority.resume_player(StringName(player_id))
 	_pending_baseline_peers[peer_id] = true
 
+## 房主在保留期结束后清理角色及其归属。
 func _on_player_reservation_expired(player_id: String) -> void:
 	if not _host_authority or authority == null: return
 	var id := StringName(player_id)
@@ -965,6 +1048,7 @@ func _on_player_reservation_expired(player_id: String) -> void:
 	if is_instance_valid(actor):
 		actor.queue_free()
 
+## 会话关闭后清理桥接器绑定与表现，阻止继续提交命令。
 func _on_session_closed() -> void:
 	if _session_closed:
 		return
@@ -997,9 +1081,11 @@ func _on_session_closed() -> void:
 	session_closed.emit()
 	combat_state_changed.emit(false)
 
+## 客户端收到身份后更新本地玩家绑定。
 func _on_identity_assigned(_identity: Dictionary) -> void:
 	_set_local_identity()
 
+## 从会话读取本机玩家 ID 和生命轮次。
 func _set_local_identity() -> void:
 	if session == null:
 		return
@@ -1026,6 +1112,7 @@ func _configure_prediction_speed(actor: Node) -> void:
 	if speed is float or speed is int:
 		client_view.set_movement_speed(float(speed))
 
+## 把客户端副本全部玩家状态应用到对应角色。
 func _apply_all_replicas() -> void:
 	if replica == null:
 		return
@@ -1065,6 +1152,7 @@ func _apply_all_replicas() -> void:
 				_actors[key].apply_authoritative_items(combat_replica.get_item_inventory(StringName(key)))
 	_apply_world_extraction()
 
+## 把指定玩家副本状态应用到绑定角色。
 func _apply_replica_state(player_id: String) -> void:
 	if replica == null:
 		return
@@ -1084,6 +1172,7 @@ func _apply_replica_state(player_id: String) -> void:
 		if actor.has_method("apply_authoritative_items"):
 			actor.apply_authoritative_items(combat_replica.get_item_inventory(StringName(player_id)))
 
+## 把权威字段映射为角色节点可显示的属性。
 func _apply_state_to_actor(actor: Node, state: Dictionary) -> void:
 	if state.is_empty() or not is_instance_valid(actor):
 		return
@@ -1101,14 +1190,17 @@ func _apply_state_to_actor(actor: Node, state: Dictionary) -> void:
 	if state.has("life_id") and actor.get("life_id") != null:
 		actor.set("life_id", int(state["life_id"]))
 
+## 提交霰弹枪开火意图，由房主生成弹丸并判断命中。
 func submit_fire(direction: Vector2) -> int:
 	return submit_command({"type": "fire", "direction": direction})
 
+## 读取战斗领域的可靠检查点。
 func get_combat_state() -> Dictionary:
 	if _session_closed:
 		return {}
 	return authority.get_combat_state() if _host_authority else combat_replica.get_state()
 
+## 房主可靠广播发生变化的战斗状态。
 func _send_combat() -> void:
 	var state: Dictionary = authority.get_combat_state()
 	if int(state.revision) <= _sent_combat_revision:
@@ -1123,6 +1215,7 @@ func _send_combat() -> void:
 	session.broadcast_combat_state(packet)
 	combat_updated.emit(state.duplicate(true))
 
+## 客户端接收战斗检查点并更新副本与角色表现。
 func _on_combat_packet(packet: Dictionary) -> void:
 	if _host_authority or _session_closed:
 		return

@@ -59,6 +59,7 @@ func configure(extraction_seconds: float = 30.0) -> bool:
 	_duration_ticks = ticks
 	return true
 
+## 在开局配置期登记唯一星星 ID 与初始位置；拒绝重复或无效坐标。
 func register_star(id: StringName, position: Vector2) -> bool:
 	if String(id).is_empty() or not position.is_finite():
 		return false
@@ -81,6 +82,7 @@ func register_star(id: StringName, position: Vector2) -> bool:
 	_emit_event(EVENT_STAR_REGISTERED, String(id), "", "", _server_tick)
 	return true
 
+## 登记地图撤离点的 ID、位置和范围；撤离点数量由地图决定。
 func register_point(id: StringName, position: Vector2, radius: float = 48.0) -> bool:
 	if String(id).is_empty() or not position.is_finite():
 		return false
@@ -376,6 +378,7 @@ func _find_player(players: Dictionary, player_id: String) -> Variant:
 		return players[key]
 	return null
 
+## 按 ID 读取撤离点数据，找不到时返回空值。
 func _lookup_point(point_id: String) -> Dictionary:
 	if point_id.is_empty():
 		return {}
@@ -384,6 +387,7 @@ func _lookup_point(point_id: String) -> Dictionary:
 		return _points[key]
 	return {}
 
+## 定位玩家当前携带的星星，用于交付前验证。
 func _find_carried_star(player_id: String) -> Dictionary:
 	for key: StringName in _stars.keys():
 		var star: Dictionary = _stars[key]
@@ -393,6 +397,7 @@ func _find_carried_star(player_id: String) -> Dictionary:
 			return star
 	return {}
 
+## 判断玩家是否已有携带或绑定的星星，维护每人最多一颗。
 func _has_owned_active_star(player_id: String) -> bool:
 	for key: StringName in _stars.keys():
 		var star: Dictionary = _stars[key]
@@ -403,6 +408,7 @@ func _has_owned_active_star(player_id: String) -> bool:
 			return true
 	return false
 
+## 查找指定撤离点上正在倒计时的星星。
 func _bound_star_at(point_id: String) -> Dictionary:
 	for key: StringName in _stars.keys():
 		var star: Dictionary = _stars[key]
@@ -412,12 +418,14 @@ func _bound_star_at(point_id: String) -> Dictionary:
 			return star
 	return {}
 
+## 从绑定星星推导撤离点占用者，避免维护第二份占用状态。
 func _point_occupant(point_id: String) -> String:
 	var star: Dictionary = _bound_star_at(point_id)
 	if star.is_empty():
 		return ""
 	return String(star["owner"])
 
+## 取消交付并把星星退回仍存活的交付者。
 func _cancel_binding(star: Dictionary, position: Vector2) -> void:
 	var old_point: String = String(star["point_id"])
 	star["state"] = STATE_CARRIED
@@ -429,6 +437,7 @@ func _cancel_binding(star: Dictionary, position: Vector2) -> void:
 	_emit_event(EVENT_CANCELLED, String(star["star_id"]), String(star["owner"]),
 		old_point, _server_tick)
 
+## 把星星转为地面自由状态，记录死亡或离场位置。
 func _drop_star(star: Dictionary, position: Vector2) -> void:
 	var old_owner: String = String(star["owner"])
 	var old_point: String = String(star["point_id"])
@@ -450,10 +459,12 @@ func _drop_star(star: Dictionary, position: Vector2) -> void:
 	_bump_star(star)
 	_emit_event(EVENT_DROPPED, String(star["star_id"]), old_owner, old_point, _server_tick)
 
+## 递增单颗星星的 revision，使旧拾取与交付请求失效。
 func _bump_star(star: Dictionary) -> void:
 	star["revision"] = int(star["revision"]) + 1
 	_revision += 1
 
+## 记录带稳定编号的撤离事件，供网络同步和表现消费。
 func _emit_event(event_type: String, star_id: String, player_id: String,
 		point_id: String, tick: int) -> void:
 	var event: Dictionary = {

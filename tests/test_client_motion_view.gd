@@ -1,3 +1,5 @@
+## 客户端移动表现测试：覆盖本地预测、服务器校正、远端插值与过期数据处理。
+
 extends SceneTree
 
 ## Ticket 02B2B behavior test for the client presentation seam. It drives the
@@ -73,18 +75,22 @@ class FakeAuthority:
 
 var failures: Array[String] = []
 
+## SceneTree 测试入口：延迟执行主体，确保根节点和信号已可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一个可读断言；失败项加入列表并在结尾决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 汇总失败数，输出 RESULT，并以退出码通知测试运行器。
 func _finish() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 按用例顺序构造场景和依赖，执行本文件的所有检查。
 func _run() -> void:
 	print("TEST: client motion prediction, reconciliation and remote interpolation")
 	var view_script = load(VIEW_PATH)
@@ -113,12 +119,14 @@ func _run() -> void:
 	_test_bridge_prediction_isolated_from_authority()
 	_finish()
 
+## 建立独立的客户端移动视图，避免用真实角色掩盖预测错误。
 func _make_view(view_script: Script):
 	var view = view_script.new()
 	view.configure(MATCH_EPOCH)
 	view.set_local_player(StringName(LOCAL_ID))
 	return view
 
+## 构造带玩家 ID、tick、位置与确认序号的权威状态样本。
 func _state(player_id: String, tick: int, position: Vector2, ack_sequence: int = -1, dead: bool = false, revision: int = 1) -> Dictionary:
 	return {
 		"player_id": player_id,
@@ -132,6 +140,7 @@ func _state(player_id: String, tick: int, position: Vector2, ack_sequence: int =
 		"ack_sequence": ack_sequence,
 	}
 
+## 构造完整基线包，模拟客户端首次进入或重连。
 func _baseline(tick: int, players: Dictionary) -> Dictionary:
 	return {
 		"match_epoch": MATCH_EPOCH,
@@ -140,6 +149,7 @@ func _baseline(tick: int, players: Dictionary) -> Dictionary:
 		"players": players,
 	}
 
+## 构造一次增量快照批次，用于检验应用顺序。
 func _batch(tick: int, players: Dictionary) -> Dictionary:
 	return {
 		"match_epoch": MATCH_EPOCH,
@@ -147,9 +157,11 @@ func _batch(tick: int, players: Dictionary) -> Dictionary:
 		"players": players,
 	}
 
+## 读取视图当前预测状态，供断言与权威样本比较。
 func _prediction(view) -> Dictionary:
 	return view.get_local_prediction()
 
+## 验证权威快照尚未到达时，本地输入仍能立即预测移动。
 func _test_prediction_before_snapshot(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	var baseline := _baseline(100, {
@@ -168,6 +180,7 @@ func _test_prediction_before_snapshot(view_script: Script) -> void:
 	check(int(view.get_pending_input_count()) == 1, "The unconfirmed input remains pending after prediction")
 	check(int(view.get_local_prediction().get("last_ack_sequence", -2)) == 0, "Prediction exposes the last acknowledged sequence")
 
+## 验证确认序号只清理已确认输入，并按顺序重放未确认输入。
 func _test_replay_and_ack_ordering(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -210,6 +223,7 @@ func _test_replay_and_ack_ordering(view_script: Script) -> void:
 	check(int(after_all.get("pending_input_count", 0)) == 0, "Ack 2 confirms every recorded input")
 	check((after_all.get("simulated_position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(15.0, 0.0)), "No confirmed input is replayed again")
 
+## 验证小幅预测误差逐渐收敛，不发生明显瞬移。
 func _test_small_correction_converges(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -234,6 +248,7 @@ func _test_small_correction_converges(view_script: Script) -> void:
 	var diagnostics: Dictionary = _prediction(view)
 	check(int(diagnostics.get("large_correction_count", 0)) == 0, "A small error uses smooth correction, not a hard snap")
 
+## 验证预测误差超过阈值时立即切回权威位置，并记录硬校正原因。
 func _test_large_correction_is_bounded(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -249,6 +264,7 @@ func _test_large_correction_is_bounded(view_script: Script) -> void:
 	check(int(diagnostics.get("large_correction_count", 0)) >= 1, "The large correction is recorded as a safe hard snap")
 	check(String(diagnostics.get("last_fallback_reason", "")).contains("large_error"), "The large correction exposes its fallback reason")
 
+## 验证死亡与复活时丢弃不适用的旧预测。
 func _test_death_and_respawn_fallbacks(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -272,6 +288,7 @@ func _test_death_and_respawn_fallbacks(view_script: Script) -> void:
 	check((alive_diagnostics.get("render_position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(30.0, 0.0)), "Respawn snaps to the new authoritative spawn")
 	check(String(alive_diagnostics.get("last_fallback_reason", "")).contains("respawn"), "Respawn exposes a safe fallback reason")
 
+## 验证远端角色按两个快照的时间中点插值。
 func _test_remote_midpoint_interpolation(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -291,6 +308,7 @@ func _test_remote_midpoint_interpolation(view_script: Script) -> void:
 	check(bool(midpoint.get("interpolated", false)), "Midpoint rendering is reported as interpolation")
 	check(int(view.get_remote_interpolated_frame_count(StringName(REMOTE_ID))) >= 1, "Interpolated frames are observable")
 
+## 验证样本不足或 tick 倒退时不会错误插值。
 func _test_remote_insufficient_and_regressed_samples(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(200, {
@@ -317,6 +335,7 @@ func _test_remote_insufficient_and_regressed_samples(view_script: Script) -> voi
 	check(int(view.get_remote_sample_count(StringName(REMOTE_ID))) == before_duplicate, "Duplicate and regressed remote samples are ignored")
 	check(int(view.get_remote_rejected_count(StringName(REMOTE_ID))) >= 2, "Ignored remote samples are counted")
 
+## 验证远端位置突变时回退到安全表现。
 func _test_remote_discontinuity_fallbacks(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(300, {
@@ -343,6 +362,7 @@ func _test_remote_discontinuity_fallbacks(view_script: Script) -> void:
 	check((dead.get("position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(720.0, 0.0)), "A death discontinuity snaps to the authoritative death position")
 	check(int(view.get_remote_sample_count(StringName(REMOTE_ID))) == 1, "Death clears the stale remote sample history")
 
+## 验证攻击等非移动命令不会被当作位移输入重放。
 func _test_action_inputs_do_not_replay_movement(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -366,6 +386,7 @@ func _test_action_inputs_do_not_replay_movement(view_script: Script) -> void:
 	check(int(confirmed.get("pending_input_count", 0)) == 0, "Ack 2 confirms the movement and jump envelopes together")
 	check((confirmed.get("simulated_position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(10.0, 0.0)), "Confirmed action inputs are never replayed as movement")
 
+## 验证长期未确认输入会过期，不会永久推着角色移动。
 func _test_stale_unacknowledged_input_expires(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -386,6 +407,7 @@ func _test_stale_unacknowledged_input_expires(view_script: Script) -> void:
 	check((expired.get("simulated_position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(61.0, 0.0)), "An expired input falls back to the authoritative checkpoint")
 	check(String(expired.get("last_fallback_reason", "")) == "input_expired", "An expired input exposes its bounded fallback reason")
 
+## 验证新基线或身份变更清除旧会话预测。
 func _test_baseline_and_identity_clear_stale_prediction(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -414,6 +436,7 @@ func _test_baseline_and_identity_clear_stale_prediction(view_script: Script) -> 
 	}))
 	check(identity_view.record_local_input(1, {"type": "move", "direction": Vector2.RIGHT}), "A new local identity restarts the sequence acknowledgement window")
 
+## 验证比赛 epoch 改变时清除旧视觉状态。
 func _test_epoch_change_clears_presentation(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -439,6 +462,7 @@ func _test_epoch_change_clears_presentation(view_script: Script) -> void:
 	check(is_equal_approx(view.get_remote_render_tick(), 0.0), "An epoch change resets the remote render clock")
 	check(String(diagnostics.get("last_fallback_reason", "")) == "epoch_changed", "An epoch change exposes its cleanup reason")
 
+## 验证延后获知 epoch 的客户端正确接受随后到达的基线。
 func _test_deferred_epoch_adopts_baseline(view_script: Script) -> void:
 	var view = view_script.new()
 	view.configure(0)
@@ -453,6 +477,7 @@ func _test_deferred_epoch_adopts_baseline(view_script: Script) -> void:
 	check(view.record_local_input(1, {"type": "move", "direction": Vector2.RIGHT}), "Prediction accepts sequences after deferred-epoch adoption")
 	check(is_equal_approx(view.get_render_position(StringName(LOCAL_ID)).x, 6.5), "Deferred-epoch prediction advances from the authoritative checkpoint")
 
+## 验证视图停用时清除远端角色的陈旧表现。
 func _test_deactivate_clears_presentation(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -472,6 +497,7 @@ func _test_deactivate_clears_presentation(view_script: Script) -> void:
 	view.tick(STEP)
 	check(view.get_render_position(StringName(LOCAL_ID)).is_equal_approx(Vector2.ZERO), "A closed session stops rendering a frozen predicted pose")
 
+## 验证预测速度沿用角色移动模块的配置值。
 func _test_movement_speed_tracks_motor(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -486,6 +512,7 @@ func _test_movement_speed_tracks_motor(view_script: Script) -> void:
 	view.tick(STEP)
 	check(is_equal_approx(view.get_render_position(StringName(LOCAL_ID)).x, 5.0), "The immediate step is reconciled against the fixed-step accumulator")
 
+## 验证网络停顿时不无限外推远端角色位置。
 func _test_remote_no_extrapolation_and_lag_fallback(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -507,6 +534,7 @@ func _test_remote_no_extrapolation_and_lag_fallback(view_script: Script) -> void
 	var lagged: Dictionary = view.get_remote_render_state(StringName(REMOTE_ID))
 	check((lagged.get("position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2.ZERO), "A lag reset clamps to a buffered sample instead of extrapolating")
 
+## 验证离场玩家从客户端表现名单中移除。
 func _test_remote_roster_prune(view_script: Script) -> void:
 	var view = _make_view(view_script)
 	view.apply_baseline(_baseline(100, {
@@ -530,6 +558,7 @@ func _test_remote_roster_prune(view_script: Script) -> void:
 	check(int(view.get_remote_sample_count(StringName(OTHER_REMOTE_ID))) == 1, "A reappearing remote restarts from one fresh sample")
 	check((view.get_remote_render_state(StringName(OTHER_REMOTE_ID)).get("position", Vector2.ZERO) as Vector2).is_equal_approx(Vector2(25.0, 0.0)), "A reappearing remote snaps to its fresh authoritative sample")
 
+## 检查客户端视图没有直接读取房主权威模块。
 func _test_view_source_has_no_authority_coupling() -> void:
 	var source := FileAccess.get_file_as_string(VIEW_PATH)
 	check(not source.is_empty(), "The presentation source is readable for the authority-boundary check")
@@ -537,6 +566,7 @@ func _test_view_source_has_no_authority_coupling() -> void:
 	check(not source.contains("submit_command("), "ClientMotionView cannot submit a gameplay command")
 	check(not source.contains("get_authority("), "ClientMotionView cannot reach an authority instance")
 
+## 验证网络桥的预测路径与权威状态隔离。
 func _test_bridge_prediction_isolated_from_authority() -> void:
 	var bridge_script = load(BRIDGE_PATH)
 	if bridge_script == null or not bridge_script.can_instantiate():

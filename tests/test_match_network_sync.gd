@@ -1,3 +1,5 @@
+## 网络桥与副本同步测试：验证 baseline、快照拒绝和双进程状态一致。
+
 extends SceneTree
 
 ## Ticket 02B1 real-ENet seam test. It launches two actual Godot processes: a
@@ -26,18 +28,22 @@ var host_pid: int = -1
 var client_pid: int = -1
 var artifact_dir_abs: String = ""
 
+## SceneTree 测试入口：延迟执行主体，确保根节点和信号已可用。
 func _initialize() -> void:
 	_run.call_deferred()
 
+## 记录一个可读断言；失败项加入列表并在结尾决定退出码。
 func check(ok: bool, label: String) -> void:
 	print(("PASS: " if ok else "FAIL: ") + label)
 	if not ok:
 		failures.append(label)
 
+## 汇总失败数，输出 RESULT，并以退出码通知测试运行器。
 func _finish() -> void:
 	print("RESULT: ", failures.size(), " failures")
 	quit(0 if failures.is_empty() else 1)
 
+## 按用例顺序构造场景和依赖，执行本文件的所有检查。
 func _run() -> void:
 	print("TEST: MatchAuthority host-authoritative snapshot sync over real ENet")
 	artifact_dir_abs = OS.get_temp_dir().path_join("pas-ticket02b1-%d" % OS.get_process_id())
@@ -65,6 +71,7 @@ func _run() -> void:
 	_kill_children()
 	_finish()
 
+## 验证桥和副本公开接口仍满足测试使用的网络契约。
 func _check_contract(bridge_script: Script, replica_script: Script) -> void:
 	check(int(bridge_script.AUTHORITY_HZ) == 60, "Bridge declares a 60 Hz authority step")
 	check(int(bridge_script.SNAPSHOT_HZ) == 20, "Bridge declares an initial 20 Hz snapshot cadence")
@@ -72,6 +79,7 @@ func _check_contract(bridge_script: Script, replica_script: Script) -> void:
 	check(String(replica_script.REJECT_STALE_EPOCH) == "stale_epoch", "Replica names the stale-epoch rejection")
 	check(String(replica_script.REJECT_REGRESSED_TICK) == "regressed_tick", "Replica names the regressed-tick rejection")
 
+## 验证重复、过期或不匹配的快照被客户端拒绝。
 func _test_replica_rejection(replica_script: Script) -> void:
 	var replica = replica_script.new()
 	replica.configure(MATCH_EPOCH)
@@ -129,6 +137,7 @@ func _test_replica_rejection(replica_script: Script) -> void:
 	check(int(replica.get_rejected_count("regressed_tick")) == 2, "Replica counts both regressed and duplicate batches")
 	check(int(replica.get_rejected_count("stale_epoch")) == 1, "Replica counts stale-epoch batches")
 
+## 构造一次增量快照批次，用于检验应用顺序。
 func _batch(epoch: int, tick: int, player_id: String, position: Vector2, velocity: Vector2, revision: int, dead: bool) -> Dictionary:
 	return {
 		"match_epoch": epoch,
@@ -147,6 +156,7 @@ func _batch(epoch: int, tick: int, player_id: String, position: Vector2, velocit
 		},
 	}
 
+## 启动真实房主测试进程，并等待它报告监听端口。
 func _launch_and_wait_for_host() -> int:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -177,6 +187,7 @@ func _launch_and_wait_for_host() -> int:
 	check(int(ready.get("epoch", -1)) == MATCH_EPOCH, "Host readiness carries the match epoch")
 	return port
 
+## 使用房主端口启动客户端测试进程。
 func _launch_client(port: int) -> void:
 	var args: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -194,6 +205,7 @@ func _launch_client(port: int) -> void:
 	client_pid = OS.create_process(OS.get_executable_path(), args, false)
 	check(client_pid > 0, "Test fixture starts a real client Godot process")
 
+## 读取房主与客户端的结果文件，核查最终收敛和错误日志。
 func _collect_results(port: int) -> void:
 	if client_pid <= 0:
 		return
@@ -307,6 +319,7 @@ func _collect_results(port: int) -> void:
 	check(not host_log.contains("SCRIPT ERROR") and not host_log.contains("Parse Error"), "Host fixture log has no script or parse errors")
 	check(not client_log.contains("SCRIPT ERROR") and not client_log.contains("Parse Error"), "Client fixture log has no script or parse errors")
 
+## 逐项比较房主权威状态与客户端副本。
 func _check_state_matches(host_state: Dictionary, replica_state: Dictionary, label: String) -> void:
 	var host_position := _as_vector(host_state.get("position", {}))
 	var replica_position := _as_vector(replica_state.get("position", {}))
@@ -316,6 +329,7 @@ func _check_state_matches(host_state: Dictionary, replica_state: Dictionary, lab
 	check(host_velocity.distance_to(replica_velocity) <= VELOCITY_TOLERANCE, label + ": velocity")
 	check(bool(host_state.get("dead", false)) == bool(replica_state.get("dead", true)), label + ": alive/dead state")
 
+## 把序列化位置转换为 Vector2，便于比较双端状态。
 func _as_vector(value: Variant) -> Vector2:
 	if value is Vector2:
 		return value
@@ -323,6 +337,7 @@ func _as_vector(value: Variant) -> Vector2:
 		return Vector2(float(value.get("x", 0.0)), float(value.get("y", 0.0)))
 	return Vector2.ZERO
 
+## 让子进程完成清理与日志写入，避免读取半成品。
 func _give_processes_time_to_exit() -> void:
 	var deadline := Time.get_ticks_msec() + EXIT_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
@@ -335,11 +350,13 @@ func _give_processes_time_to_exit() -> void:
 		_kill_children()
 		await create_timer(0.25).timeout
 
+## 测试结束时回收尚未退出的房主和客户端进程。
 func _kill_children() -> void:
 	for pid in [host_pid, client_pid]:
 		if pid > 0 and OS.is_process_running(pid):
 			OS.kill(pid)
 
+## 查询子进程退出码，防止只看日志就误报成功。
 func _exit_code(pid: int) -> int:
 	if pid <= 0:
 		return -1
@@ -347,6 +364,7 @@ func _exit_code(pid: int) -> int:
 		return -2
 	return OS.get_process_exit_code(pid)
 
+## 轮询结果文件，直到进程写完、退出或达到超时。
 func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
@@ -357,6 +375,7 @@ func _wait_for_json(path: String, pid: int, timeout_ms: int) -> Dictionary:
 		await create_timer(0.05).timeout
 	return _read_json(path)
 
+## 读取并解析测试进程写出的 JSON 结果。
 func _read_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
@@ -367,11 +386,13 @@ func _read_json(path: String) -> Dictionary:
 	print("PARSE ERROR: ", path, " -> ", text)
 	return {}
 
+## 读取日志文本，供失败诊断使用。
 func _read_text(path: String) -> String:
 	if not FileAccess.file_exists(path):
 		return ""
 	return FileAccess.get_file_as_string(path)
 
+## 失败时打印日志末尾，保留关键错误而控制输出量。
 func _dump_log_tail(path: String) -> void:
 	var text := _read_text(path)
 	if text.is_empty():
@@ -383,9 +404,11 @@ func _dump_log_tail(path: String) -> void:
 	for index in range(first, lines.size()):
 		print(lines[index])
 
+## 在本次测试的临时目录下生成结果或日志路径。
 func _path(file_name: String) -> String:
 	return artifact_dir_abs.path_join(file_name)
 
+## 清理上一次运行的同名临时文件，避免读取旧结果。
 func _remove_if_present(path: String) -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)

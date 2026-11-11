@@ -1,12 +1,16 @@
+## 学习注释：本 SceneTree 测试验证星星交桌与携带归属；直接运行此脚本即可得到 PASS/FAIL 与 RESULT。
+## 阅读顺序：先看场景和模拟输入的构造，再看每个 check 对外部行为的断言。
 extends SceneTree
 
 var failures: Array[String] = []
 
 
+## 等待 SceneTree 根节点就绪后再启动测试，避免过早访问场景。
 func _initialize() -> void:
 	_run.call_deferred()
 
 
+## 记录一次可观察行为的断言；失败会计入最终 RESULT。
 func check(condition: bool, message: String) -> void:
 	if condition:
 		print("PASS: " + message)
@@ -15,12 +19,14 @@ func check(condition: bool, message: String) -> void:
 		push_error("FAIL: " + message)
 
 
+## 等待场景完成物理帧或信号处理，使断言观察稳定状态。
 func settle() -> void:
 	for frame in range(4):
 		await physics_frame
 	await process_frame
 
 
+## 构造最小可运行场景，复用星星和桌子的测试环境。
 func make_game() -> Node2D:
 	var game: Node2D = load("res://scene/main.tscn").instantiate()
 	root.add_child(game)
@@ -32,6 +38,7 @@ func make_game() -> Node2D:
 	return game
 
 
+## 组织星星交桌与携带归属的测试场景，最后根据失败数设置进程退出码。
 func _run() -> void:
 	var game := make_game()
 	var player = game.get_node("CharacterBody2D")
