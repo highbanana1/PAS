@@ -76,13 +76,14 @@ func _run() -> void:
 		failures += 1
 	var door: Marker2D
 	for node in pvp._active_map.find_children("*", "Marker2D", true, false):
-		if node.has_method("get_door_id"):
+		if node.has_method("get_door_id") and String(node.get_parent().room_id) == "room_01":
 			door = node
 			break
 	if door == null:
 		failures += 1
 	else:
 		actor.global_position = door.global_position
+		pvp._map_session_network.set_player_room(player_id, "room_01")
 		if not pvp._map_session_network.request_nearby_door(player_id, actor.global_position) \
 				or actor.global_position.distance_to(door.global_position) < 40.0 \
 				or actor.global_position.x < 500.0 \

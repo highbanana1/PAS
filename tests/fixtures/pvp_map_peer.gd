@@ -91,6 +91,11 @@ func _host(ready_path: String) -> void:
 			var travel_deadline := Time.get_ticks_msec() + 10000
 			while _travel.is_empty() and Time.get_ticks_msec() < travel_deadline:
 				await create_timer(0.05).timeout
+			# Compare platform positions after the client records its own result.
+			var client_path := _result_path.get_base_dir().path_join("client.json")
+			var client_deadline := Time.get_ticks_msec() + 5000
+			while not FileAccess.file_exists(client_path) and Time.get_ticks_msec() < client_deadline:
+				await create_timer(0.05).timeout
 			_write_result({"ok": switched and int(_pvp._map_room.get_state().map_revision) == 3 \
 				and String(match_state.get("phase", "")) == "running" \
 					and not _travel.is_empty(), "map_id": String(_pvp._active_map.map_id),
