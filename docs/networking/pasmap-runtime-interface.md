@@ -4,13 +4,15 @@
 
 ## 接口
 
-- `map_package.gd::inspect(path)`：限制 16 MiB，校验结构和 16 个席位、至少四颗候选星星与一个撤离点，返回地图 ID、版本、字节数和 SHA-256。检查时不加载场景或执行地图脚本。
+- `map_package.gd::inspect(path)`：限制 16 MiB，校验结构和至少 16 个出生候选点、至少四颗候选星星与一个撤离点，返回地图 ID、版本、字节数和 SHA-256。检查时不加载场景或执行地图脚本。
 - `map_install_prompt.gd::prepare(path, expected_sha256, source_label)`：只准备确认窗口；`show_prepared()` 展示来源、大小、SHA-256、脚本数量。用户点击“安装地图”后才调用安装接口，取消不安装。
 - `map_install_prompt.gd::prepare_offer(offer, source_label)`：下载前展示房主公告的地图信息与脚本数量；用户确认后才发出 `download_accepted` 信号。下载/安装确认与运行脚本授权分开。
 - `map_transfer.gd`：在 ENet 可靠通道 3 公告地图、等候客户端明确接受、按 1024 字节分块传输；客户端检查顺序、总大小、ID、版本、SHA-256 和包结构后才安装，并向房主回报就绪。最大包 16 MiB；等待下载最长 10 分钟。组件固定节点路径需在房主和客户端一致。
 - `map_catalog.gd::install_confirmed(path, expected_sha256)`：再次校验原文件，复制到 `user://pas_maps/confirmed/`，写入期间及目标文件均检查 SHA-256。
 - `map_catalog.gd::list_maps()` 与 `resolve(map_id, sha256)`：列出已内置／已确认的地图，并用 ID 加内容校验值定位。来自网络的路径不能传给 `resolve`。
-- `map_loader.gd::load_map(map_id, sha256)`：返回脱离场景树的地图节点、版本、SHA-256 与 1–16 号出生位置；调用方负责挂载、按房间激活和绑定 `MatchNetworkBridge`。
+- `map_loader.gd::load_map(map_id, sha256, match_seed)`：按所有房间图块范围的四条外边界识别外围房间，随机分配 1–16 号初始位置。开局和门路由重抽后优先选用按当前有向门路由可到达撤离点的外围房间；不足 16 个时补用其他外围候选点。复活由房主从当前候选集合再次随机选择。调用方负责挂载、激活房间和绑定 `MatchNetworkBridge`。
+
+独立地图编辑器的「使用PAS角色测试」会导出仅供本机预览的 JSON，然后在 PAS 项目启动真实玩家与敌人场景；该文件不经过可发布地图的 16 席校验，也不能作为 `.pasmap` 安装。`enemy_spawns` 可随 schema 2 地图包保存；联机比赛开始后，房主从启用且可见的标记生成基础小怪，并同步位置、血量及消失。结构事件改变标记可见性时重新计算生成集合；已死亡的小怪不会因标记继续可见而立即重生。当前联机地图小怪的物品掉落关闭，待物品权威同步接入。
 - `scripts/map_session.gd`：房主在开局和拾星时随机门目标并更新结构，客户端只应用递增版本的地图状态；`try_enter_door` 校验玩家所在房间与门距离，返回目的房间安全点，不自行改动玩家或权威战斗状态。
 - `map_room_state.gd`：房主维护地图 ID、SHA-256、地图与房间修订号、16 席加载和准备状态；换图清空旧准备，旧版本回执无效。客户端只应用递增房间快照。
 - `map_room_network.gd`：通过可靠地图通道同步房间状态，收到地图后请求场景挂载，场景确认完成后才向房主报告 `loaded`。房主用此状态控制 `MatchNetworkBridge` 的 baseline 闸门；地图缺失时由客户端确认框决定是否下载。房主还需等待全部玩家准备才能开始。

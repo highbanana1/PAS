@@ -37,7 +37,8 @@ func _host(ready_path: String) -> void:
 	if _session.host(0, {"seats": 2, "match_epoch": 43001}) != OK:
 		_write_result({"ok": false, "error": "host failed"})
 		return
-	var entry: Dictionary = Catalog.resolve("demo_map")
+	var entry: Dictionary = Catalog.resolve("demo_map",
+		FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 	if not entry.get("ok", false):
 		_write_result(entry)
 		return

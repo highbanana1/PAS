@@ -136,5 +136,9 @@ func _reroll_routes() -> void:
 	for door_id in ids:
 		var door: Node = _doors[door_id].node
 		var choices: PackedStringArray = door.destination_room_ids
-		if choices.is_empty(): continue
-		_routes[door_id] = choices[_rng.randi_range(0, choices.size() - 1)]
+		var other_rooms := PackedStringArray()
+		for choice in choices:
+			if choice != String(_doors[door_id].room_id): other_rooms.append(choice)
+		if other_rooms.is_empty(): other_rooms = choices
+		if other_rooms.is_empty(): continue
+		_routes[door_id] = other_rooms[_rng.randi_range(0, other_rooms.size() - 1)]

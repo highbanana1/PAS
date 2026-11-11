@@ -2,8 +2,8 @@
 extends Marker2D
 class_name PASPlayerSpawn
 
-## A seat's initial position. Seats are stable across host and clients.
-@export_range(1, 16, 1) var seat: int = 1:
+## A numbered candidate position. The match chooses 16 positions per round.
+@export_range(1, 256, 1) var seat: int = 1:
 	set(value):
 		seat = value
 		queue_redraw()

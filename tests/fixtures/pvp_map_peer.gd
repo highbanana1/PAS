@@ -30,7 +30,8 @@ func _run() -> void:
 	quit(0 if _success else 1)
 
 func _host(ready_path: String) -> void:
-	_pvp._map_panel._choice.select(1)
+	_pvp._map_panel.select_map("demo_map",
+		FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 	await _pvp._on_host_pressed()
 	if not is_instance_valid(_pvp._active_map):
 		_write_result({"ok": false, "error": "host map mount failed"})
@@ -55,8 +56,8 @@ func _host(ready_path: String) -> void:
 					_write_result({"ok": false, "error": "original map switch failed"})
 					break
 				await create_timer(0.15).timeout
-				var entry: Dictionary = _pvp._map_panel._entries[1]
-				_pvp._map_panel.map_selected.emit(String(entry.map_id), String(entry.sha256))
+				_pvp._map_panel.map_selected.emit("demo_map",
+					FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 				if not is_instance_valid(_pvp._active_map):
 					_write_result({"ok": false, "error": "reselected map not mounted"})
 					break
@@ -84,7 +85,9 @@ func _host(ready_path: String) -> void:
 				_write_result({"ok": false, "error": "cannot prepare door request"})
 				break
 			for id in _pvp._actors:
-				if id != player_id: _pvp._actors[id].global_position = door.global_position
+				if id != player_id:
+					_pvp._map_session_network.set_player_room(String(id), "room_01")
+					_pvp._actors[id].global_position = door.global_position
 			var travel_deadline := Time.get_ticks_msec() + 10000
 			while _travel.is_empty() and Time.get_ticks_msec() < travel_deadline:
 				await create_timer(0.05).timeout
@@ -156,6 +159,13 @@ func _client() -> void:
 		_write_result({"ok": false, "error": "client running timeout",
 			"map_loaded": is_instance_valid(_pvp._active_map),
 			"baseline": _pvp._bridge.has_baseline(),
+			"ready_revision": ready_revision,
+			"saw_original": _saw_original_after_switch,
+			"platform_updates": _pvp._map_session_network.get_platform_update_count(),
+			"route_revision": _pvp._map_session_network.get_snapshot().get("revision", 0),
+			"door_requested": door_requested,
+			"travel": _travel,
+			"phase": _pvp._bridge.get_match_state().get("phase", ""),
 			"room": _pvp._map_room.get_state()})
 
 func _write_result(data: Dictionary) -> void:

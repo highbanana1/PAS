@@ -14,6 +14,7 @@ const MapRoomScript = preload("res://addons/pas_map_runtime/map_room_network.gd"
 const MapPanelScript = preload("res://addons/pas_map_runtime/map_lobby_panel.gd")
 const MapSessionNetworkScript = preload("res://addons/pas_map_runtime/map_session_network.gd")
 const MapHazardScript = preload("res://addons/pas_map_runtime/map_hazard_authority.gd")
+const MapEnemyScript = preload("res://addons/pas_map_runtime/map_enemy_network.gd")
 
 @export_range(1, 65535, 1) var listen_port: int = 24577
 @export_range(1, 16, 1) var max_players: int = 16
@@ -33,8 +34,11 @@ var _map_transfer: PASMapTransfer
 var _map_room: Node
 var _map_session_network: Node
 var _map_hazards: Node
+var _map_enemies: Node
 var _active_map: Node2D
 var _map_spawns: Dictionary = {}
+var _map_spawn_candidates: Array[Dictionary] = []
+var _respawn_random := RandomNumberGenerator.new()
 var _mounted_map_revision := 0
 var _mounted_map_sha := ""
 var _pending_identity: Dictionary = {}
@@ -144,9 +148,13 @@ func _make_network() -> void:
 	_map_session_network = MapSessionNetworkScript.new()
 	_map_session_network.name = "MapSessionNetwork"
 	add_child(_map_session_network)
+	_map_session_network.state_applied.connect(_on_map_routes_changed)
 	_map_hazards = MapHazardScript.new()
 	_map_hazards.name = "MapHazardAuthority"
 	add_child(_map_hazards)
+	_map_enemies = MapEnemyScript.new()
+	_map_enemies.name = "MapEnemyNetwork"
+	add_child(_map_enemies)
 	_session.identity_assigned.connect(_on_identity_assigned)
 	_session.join_failed.connect(_on_join_failed)
 	_session.player_joined.connect(_on_host_player_joined)
@@ -163,16 +171,19 @@ func _release_network() -> void:
 	if is_instance_valid(_map_transfer): _map_transfer.queue_free()
 	if is_instance_valid(_map_session_network): _map_session_network.queue_free()
 	if is_instance_valid(_map_hazards): _map_hazards.queue_free()
+	if is_instance_valid(_map_enemies): _map_enemies.queue_free()
 	if is_instance_valid(_session): _session.queue_free()
 	_bridge = null
 	_map_room = null
 	_map_transfer = null
 	_map_session_network = null
 	_map_hazards = null
+	_map_enemies = null
 	_session = null
 	if is_instance_valid(_active_map): _active_map.queue_free()
 	_active_map = null
 	_map_spawns.clear()
+	_map_spawn_candidates.clear()
 	_mounted_map_revision = 0
 	_mounted_map_sha = ""
 	_actor_seats.clear()
@@ -265,6 +276,7 @@ func _on_start_pressed() -> void:
 			_map_room.mark_started()
 			if not _map_session_network.start_match():
 				_on_map_error("地图路线初始化失败")
+			if is_instance_valid(_map_enemies): _map_enemies.start_match()
 			for trap in _active_map.find_children("*", "Area2D", true, false):
 				if trap is PASMapTrap: trap.enabled = true
 		_lobby.mark_match_started()
@@ -387,11 +399,16 @@ func _on_map_selected(map_id: String, sha256: String) -> void:
 	_lobby.set_status("地图已更换，等待所有玩家重新加载并准备")
 
 func _remove_imported_map() -> void:
+	if is_instance_valid(_bridge) and _bridge.is_host_authority():
+		_bridge.get_authority().set_respawn_selector(Callable())
+		_bridge.get_authority().set_enemy_provider(Callable())
+	if is_instance_valid(_map_enemies): _map_enemies.reset_map()
 	if is_instance_valid(_active_map):
 		remove_child(_active_map)
 		_active_map.queue_free()
 	_active_map = null
 	_map_spawns.clear()
+	_map_spawn_candidates.clear()
 	_mounted_map_revision = 0
 	_mounted_map_sha = ""
 
@@ -428,8 +445,39 @@ func _reposition_waiting_actors() -> void:
 		actor.velocity = Vector2.ZERO
 		if actor.get("spawn_position") != null: actor.set("spawn_position", position)
 
+## A respawn is chosen by the host from the detected perimeter rooms.
+func _pick_map_respawn(player_id: StringName, fallback: Vector2) -> Vector2:
+	if _map_spawn_candidates.is_empty(): return fallback
+	var candidate: Dictionary = _map_spawn_candidates[
+		_respawn_random.randi_range(0, _map_spawn_candidates.size() - 1)]
+	if is_instance_valid(_map_session_network):
+		_map_session_network.set_player_room(String(player_id), String(candidate.room_id))
+	return candidate.position
+
+## Re-evaluate usable perimeter rooms whenever the host changes door links.
+## Only the opening reroll moves existing actors; later rerolls affect respawns.
+func _on_map_routes_changed(snapshot: Dictionary) -> void:
+	if not is_instance_valid(_active_map) or not is_instance_valid(_bridge) \
+			or not _bridge.is_host_authority(): return
+	if is_instance_valid(_map_enemies): _map_enemies.refresh_spawns()
+	_map_spawn_candidates = MapLoader.spawn_candidates(_active_map,
+		snapshot.get("routes", {}))
+	_map_spawns = MapLoader.assign_spawns(_map_spawn_candidates,
+		_session.get_match_epoch() + int(snapshot.get("revision", 0)))
+	if int(snapshot.get("revision", 0)) != 1: return
+	for player_id in _actors:
+		var seat := int(_actor_seats.get(player_id, 0))
+		if not _map_spawns.has(seat): continue
+		var actor: CharacterBody2D = _actors[player_id] as CharacterBody2D
+		if not is_instance_valid(actor): continue
+		var selected: Dictionary = _map_spawns[seat]
+		actor.global_position = selected.position
+		actor.velocity = Vector2.ZERO
+		actor.spawn_position = selected.position
+		_map_session_network.set_player_room(player_id, String(selected.room_id))
+
 func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> void:
-	var loaded: Dictionary = MapLoader.load_map(map_id, sha256)
+	var loaded: Dictionary = MapLoader.load_map(map_id, sha256, _session.get_match_epoch())
 	if not loaded.get("ok", false):
 		_on_map_error(String(loaded.get("error", "地图校验失败")))
 		return
@@ -440,6 +488,10 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 	_active_map.name = "ImportedMap"
 	add_child(_active_map)
 	_map_spawns = loaded.spawns
+	_map_spawn_candidates = loaded.spawn_candidates
+	if _bridge.is_host_authority():
+		_respawn_random.seed = _session.get_match_epoch()
+		_bridge.get_authority().set_respawn_selector(_pick_map_respawn)
 	_set_embedded_world_active(false)
 	for node in _active_map.find_children("*", "Area2D", true, false):
 		if node.is_in_group("network_star") and node.has_method("set_network_controlled"):
@@ -457,6 +509,9 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 		return
 	if _bridge.is_host_authority():
 		_map_hazards.configure(_active_map, _bridge, _resolve_actor)
+	_map_enemies.configure(_session, _active_map)
+	if _bridge.is_host_authority():
+		_bridge.get_authority().set_enemy_provider(_map_enemies.get_targets)
 	_reposition_waiting_actors()
 	if not _map_room.confirm_map_loaded(revision, sha256):
 		_on_map_error("地图加载回执与房主版本不一致")
@@ -482,6 +537,7 @@ func _on_map_room_state_changed(snapshot: Dictionary) -> void:
 		for peer_id in snapshot.get("peers", {}):
 			if int(peer_id) > 1 and bool(snapshot.peers[peer_id].loaded):
 				_map_session_network.send_current_state(int(peer_id))
+				_map_enemies.send_current_state(int(peer_id))
 
 func _try_spawn_pending_identity() -> void:
 	if _pending_identity.is_empty() or not _map_state_seen: return

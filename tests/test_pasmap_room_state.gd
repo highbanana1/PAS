@@ -13,7 +13,8 @@ func _run() -> void:
 	if not network.has_method("confirm_map_loaded") or not network.has_method("set_local_ready"):
 		failures += 1
 	network.free()
-	var entry: Dictionary = Catalog.resolve("demo_map")
+	var entry: Dictionary = Catalog.resolve("demo_map",
+		FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 	if not entry.get("ok", false):
 		push_error("Demo map is missing")
 		quit(1)

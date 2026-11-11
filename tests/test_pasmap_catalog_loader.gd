@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Catalog = preload("res://addons/pas_map_runtime/map_catalog.gd")
+const Package = preload("res://addons/pas_map_runtime/map_package.gd")
 const Loader = preload("res://addons/pas_map_runtime/map_loader.gd")
 const Bridge = preload("res://scene/script/network/match_network_bridge.gd")
 
@@ -13,7 +14,8 @@ func _run() -> void:
 	var expected := FileAccess.get_sha256(source)
 	var entry: Dictionary = Catalog.resolve("demo_map", expected)
 	if not entry.get("ok", false) or entry.sha256 != expected:
-		push_error("Catalog did not resolve the built-in package by ID and hash")
+		push_error("Catalog did not resolve the built-in package by ID and hash: " +
+			str(Package.inspect(source)))
 		quit(1)
 		return
 	if Catalog.resolve("demo_map", "wrong_hash").get("ok", false):
@@ -27,9 +29,12 @@ func _run() -> void:
 		push_error("Loader failed: " + str(loaded))
 		quit(1)
 		return
-	if loaded.spawns.size() != 16 or loaded.spawns[1].room_id != "room_01" or \
-		loaded.spawns[16].room_id != "room_02":
-		push_error("Loaded map lost seat and room mapping")
+	var room_counts := {"room_01": 0, "room_02": 0}
+	for spawn in loaded.spawns.values():
+		room_counts[spawn.room_id] += 1
+	if loaded.spawns.size() != 16 or loaded.spawn_candidates.size() != 16 \
+			or room_counts.room_01 != 8 or room_counts.room_02 != 8:
+		push_error("Loaded map lost outer-room spawn candidates")
 		failures += 1
 	var map: Node = loaded.map
 	root.add_child(map)

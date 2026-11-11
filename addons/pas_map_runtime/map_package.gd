@@ -11,6 +11,7 @@ const Rule = preload("res://addons/pas_map_runtime/scripts/map_event_rule.gd")
 const Trap = preload("res://addons/pas_map_runtime/scripts/map_trap.gd")
 const Platform = preload("res://addons/pas_map_runtime/scripts/moving_platform.gd")
 const Spawn = preload("res://addons/pas_map_runtime/scripts/player_spawn.gd")
+const EnemySpawn = preload("res://addons/pas_map_runtime/scripts/enemy_spawn.gd")
 const Extraction = preload("res://addons/pas_map_runtime/scripts/extraction_point.gd")
 const Hook = preload("res://addons/pas_map_runtime/scripts/map_event_hook.gd")
 const RuntimeStar = preload("res://scene/script/winning_point.gd")
@@ -136,15 +137,15 @@ static func validate_data(data: Variant) -> PackedStringArray:
 	if errors.is_empty():
 		var seats := {}
 		var point_ids := {}
-		var counts := {"stars": 0, "points": 0}
+		var counts := {"stars": 0, "points": 0, "enemies": 0}
 		for room in rooms:
 			_collect_network_entities(room, seats, point_ids, counts, errors)
-		for seat in range(1, 17):
-			if not seats.has(seat): errors.append("Missing player seat %d." % seat)
+		if seats.size() < 16: errors.append("A 16-seat map needs at least 16 spawn candidates.")
 		if counts.stars < 4:
 			errors.append("A 16-seat map needs at least four candidate stars.")
 		if counts.points < 1:
 			errors.append("Map needs at least one extraction point.")
+		if counts.enemies > 64: errors.append("Map has more than 64 enemy spawn points.")
 	return errors
 
 static func _validate_hook_refs(content: Dictionary, script_ids: Dictionary,
@@ -161,6 +162,11 @@ static func _collect_network_entities(content: Dictionary, seats: Dictionary,
 		var seat := int(spawn.seat)
 		if seats.has(seat): errors.append("Duplicate player seat %d." % seat)
 		seats[seat] = true
+	for spawn in content.get("enemy_spawns", []):
+		counts.enemies += 1
+		var key := "enemy:" + String(spawn.id)
+		if point_ids.has(key): errors.append("Duplicate enemy spawn ID: " + String(spawn.id))
+		point_ids[key] = true
 	for point in content.extraction_points:
 		counts.points += 1
 		if point_ids.has(point.id): errors.append("Duplicate extraction point ID: " + String(point.id))
@@ -181,8 +187,8 @@ static func _validate_content(content: Dictionary, room_ids: Dictionary, depth: 
 	else:
 		if depth == 0 and layers.is_empty(): errors.append("Room has no tile layers.")
 		for layer in layers: errors.append_array(_validate_layer(layer))
-	for key in ["safe_points", "spawns", "extraction_points", "doors", "stars", "traps", "platforms", "variants"]:
-		var objects = content.get(key, null)
+	for key in ["safe_points", "spawns", "enemy_spawns", "extraction_points", "doors", "stars", "traps", "platforms", "variants"]:
+		var objects = content.get(key, [] if key == "enemy_spawns" else null)
 		if not objects is Array or objects.size() > 256:
 			errors.append("Invalid or oversized list: " + key)
 	var hooks = content.get("hooks", [])
@@ -200,8 +206,13 @@ static func _validate_content(content: Dictionary, room_ids: Dictionary, depth: 
 		if not _is_vec(point): errors.append("Invalid safe point.")
 	for spawn in content.spawns:
 		if not spawn is Dictionary or not _is_intlike(spawn.get("seat")) or \
-			int(spawn.seat) < 1 or int(spawn.seat) > 16 or not _is_vec(spawn.get("position")):
+			int(spawn.seat) < 1 or int(spawn.seat) > 256 or not _is_vec(spawn.get("position")):
 			errors.append("Invalid player spawn.")
+	for spawn in content.get("enemy_spawns", []):
+		if not spawn is Dictionary or not _safe_id(String(spawn.get("id", ""))) \
+				or String(spawn.get("type", "")) != "basic" or not _is_vec(spawn.get("position")) \
+				or not spawn.get("enabled", true) is bool:
+			errors.append("Invalid enemy spawn.")
 	for point in content.extraction_points:
 		if not point is Dictionary or not _safe_id(String(point.get("id", ""))) or \
 			not _is_vec(point.get("position")) or not _is_number(point.get("radius")) or \
@@ -299,9 +310,10 @@ static func _count_cells(content: Dictionary) -> int:
 	for variant in content.variants: count += _count_cells(variant)
 	return count
 
-static func instantiate_data(data: Dictionary) -> Dictionary:
-	var errors := validate_data(data)
-	if not errors.is_empty(): return {"ok": false, "errors": errors}
+static func instantiate_data(data: Dictionary, local_preview: bool = false) -> Dictionary:
+	if not local_preview:
+		var errors := validate_data(data)
+		if not errors.is_empty(): return {"ok": false, "errors": errors}
 	var map := Node2D.new()
 	map.name = String(data.map_id).to_pascal_case()
 	map.set_script(MapRoot)
@@ -332,15 +344,16 @@ static func instantiate_data(data: Dictionary) -> Dictionary:
 		if not result.is_empty():
 			map.free()
 			return {"ok": false, "errors": PackedStringArray([result])}
-	var map_errors: PackedStringArray = Validator.validate_network_ready(map)
-	if not map_errors.is_empty():
-		map.free()
-		return {"ok": false, "errors": map_errors}
+	if not local_preview:
+		var map_errors: PackedStringArray = Validator.validate_network_ready(map)
+		if not map_errors.is_empty():
+			map.free()
+			return {"ok": false, "errors": map_errors}
 	return {"ok": true, "map": map}
 
 static func _encode_room(room: Node, scripts: Array) -> Dictionary:
 	var data := {"id": String(room.get_room_id()), "position": _vec(room.position),
-		"layers": [], "safe_points": [], "spawns": [], "extraction_points": [], "doors": [], "stars": [],
+		"layers": [], "safe_points": [], "spawns": [], "enemy_spawns": [], "extraction_points": [], "doors": [], "stars": [],
 		"traps": [], "platforms": [], "variants": [], "hooks": []}
 	var error := _encode_content(room, data, scripts)
 	if not error.is_empty(): return {"error": error}
@@ -355,7 +368,7 @@ static func _encode_content(parent: Node, data: Dictionary, scripts: Array) -> S
 		elif node is PASMapVariant:
 			var variant := {"id": node.variant_id, "name": node.name, "position": _vec(node.position),
 				"starts_active": node.starts_active, "layers": [], "safe_points": [],
-				"spawns": [], "extraction_points": [],
+				"spawns": [], "enemy_spawns": [], "extraction_points": [],
 				"doors": [], "stars": [], "traps": [], "platforms": [], "variants": [], "hooks": []}
 			var error := _encode_content(node, variant, scripts)
 			if not error.is_empty(): return error
@@ -364,6 +377,10 @@ static func _encode_content(parent: Node, data: Dictionary, scripts: Array) -> S
 			data.safe_points.append(_vec(node.position))
 		elif node.get_script() == Spawn:
 			data.spawns.append({"seat": node.seat, "position": _vec(node.position)})
+		elif node.get_script() == EnemySpawn:
+			data.enemy_spawns.append({"id": node.spawn_id, "type": node.enemy_type,
+				"enabled": node.enabled,
+				"position": _vec(node.position)})
 		elif node.get_script() == Extraction:
 			data.extraction_points.append({"id": node.point_id, "name": node.name,
 				"position": _vec(node.position), "radius": node.extraction_radius})
@@ -453,6 +470,16 @@ static func _decode_content(parent: Node, data: Dictionary, map: Node,
 		spawn.add_to_group("player_spawn", true)
 		parent.add_child(spawn)
 		spawn.owner = map
+	for spawn_data in data.get("enemy_spawns", []):
+		var marker := Marker2D.new()
+		marker.name = String(spawn_data.id).to_pascal_case()
+		marker.position = _from_vec(spawn_data.position)
+		marker.set_script(EnemySpawn)
+		marker.spawn_id = String(spawn_data.id)
+		marker.enemy_type = String(spawn_data.type)
+		marker.enabled = bool(spawn_data.get("enabled", true))
+		parent.add_child(marker)
+		marker.owner = map
 	for point_data in data.get("extraction_points", []):
 		var point := RuntimeTable.instantiate() as Area2D
 		point.name = String(point_data.get("name", String(point_data.id).to_pascal_case()))

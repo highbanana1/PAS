@@ -56,6 +56,7 @@ func _host() -> void:
 	var travelled := false
 	if door != null:
 		_pvp._actors[player_id].global_position = door.global_position
+		_pvp._map_session_network.set_player_room(player_id, "room_01")
 		travelled = _pvp._map_session_network.request_nearby_door(player_id, door.global_position)
 	var entered: String = String(_pvp._active_map.get_node("Room01/EnterHook").get_meta("entered", ""))
 	_write("host_started.json", {"ok": hook.get_meta("executed", false) \

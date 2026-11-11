@@ -12,7 +12,8 @@ func _run() -> void:
 	pvp.listen_port = 0
 	root.add_child(pvp)
 	current_scene = pvp
-	pvp._map_panel._choice.select(1)
+	pvp._map_panel.select_map("demo_map",
+		FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 	var selected: Dictionary = pvp._map_panel.get_selection()
 	var failures := 0
 	if String(selected.get("map_id", "")) != "demo_map": failures += 1
@@ -38,7 +39,8 @@ func _run() -> void:
 		failures += 1
 	if not pvp._bridge.get_extraction_state().get("points", {}).is_empty():
 		failures += 1
-	pvp._map_panel._choice.select(1)
+	pvp._map_panel.select_map("demo_map",
+		FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 	pvp._map_panel.map_selected.emit(String(selected.map_id), String(selected.sha256))
 	state = pvp._map_room.get_state()
 	if not is_instance_valid(pvp._active_map) \

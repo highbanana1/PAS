@@ -60,7 +60,8 @@ func _host(ready_path: String) -> void:
 		return
 	_transfer.configure(_session)
 	_room.configure(_session, _transfer, _bridge)
-	var entry: Dictionary = Catalog.resolve("demo_map")
+	var entry: Dictionary = Catalog.resolve("demo_map",
+		FileAccess.get_sha256("res://maps/packages/demo_map.pasmap"))
 	if not entry.get("ok", false) or not _room.select_host_map("demo_map", String(entry.get("sha256", ""))).get("ok", false):
 		_write_result({"ok": false, "error": "map selection failed"})
 		return
