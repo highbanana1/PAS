@@ -20,5 +20,9 @@ static func apply_to(body: Node2D, damage: int, bounce: Vector2,
 		Context.new(float(damage), origin, null, false, &"hazard"))
 	if result != Context.Result.KILLED and body is CharacterBody2D \
 			and not body.is_queued_for_deletion() and body.get("is_dead") != true:
-		(body as CharacterBody2D).velocity = bounce
+		if body.is_in_group("player") and body.has_meta("pas_last_safe_floor"):
+			body.global_position = body.get_meta("pas_last_safe_floor")
+			(body as CharacterBody2D).velocity = Vector2.ZERO
+		else:
+			(body as CharacterBody2D).velocity = bounce
 	return true

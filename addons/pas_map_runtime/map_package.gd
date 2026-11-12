@@ -200,8 +200,6 @@ static func _validate_content(content: Dictionary, room_ids: Dictionary, depth: 
 				or not String(hook.get("trigger", "")) in ["match_start", "star_pickup", "room_enter"] \
 				or not hook.get("host") is bool or not hook.get("client") is bool:
 			errors.append("Invalid event hook.")
-	if depth == 0 and content.safe_points.is_empty():
-		errors.append("Room has no safe point.")
 	for point in content.safe_points:
 		if not _is_vec(point): errors.append("Invalid safe point.")
 	for spawn in content.spawns:
@@ -222,6 +220,7 @@ static func _validate_content(content: Dictionary, room_ids: Dictionary, depth: 
 		if not door is Dictionary or not _safe_id(String(door.get("id", ""))) or not _is_vec(door.get("position")):
 			errors.append("Invalid door.")
 			continue
+		if not int(door.get("activation_mode", 0)) in [0, 1]: errors.append("Invalid door activation mode.")
 		var destinations = door.get("destinations", null)
 		if not destinations is Array or destinations.is_empty() or destinations.size() > MAX_ROOMS:
 			errors.append("Invalid door destinations.")
@@ -386,7 +385,7 @@ static func _encode_content(parent: Node, data: Dictionary, scripts: Array) -> S
 				"position": _vec(node.position), "radius": node.extraction_radius})
 		elif node.has_method("get_door_id"):
 			data.doors.append({"id": node.get_door_id(), "name": node.name, "position": _vec(node.position),
-				"destinations": Array(node.destination_room_ids)})
+				"destinations": Array(node.destination_room_ids), "activation_mode": node.activation_mode})
 		elif node.is_in_group("map_star"):
 			data.stars.append({"id": String(node.star_id), "name": node.name, "position": _vec(node.position)})
 		elif node is PASMapTrap:
@@ -496,6 +495,7 @@ static func _decode_content(parent: Node, data: Dictionary, map: Node,
 		door.set_script(Door)
 		door.door_id = String(door_data.id)
 		door.destination_room_ids = PackedStringArray(door_data.destinations)
+		door.activation_mode = int(door_data.get("activation_mode", 0))
 		door.add_to_group("room_door", true)
 		parent.add_child(door)
 		door.owner = map

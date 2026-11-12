@@ -23,6 +23,7 @@ var _last_platform_sent_tick := -PLATFORM_UPDATE_TICKS
 var _last_platform_received_tick := -1
 var _platform_update_count := 0
 var _scripts_enabled := false
+var _next_touch_ms: Dictionary = {}
 
 func set_scripts_enabled(enabled: bool) -> void:
 	_scripts_enabled = enabled
@@ -44,6 +45,7 @@ func configure(session: NetworkSession, bridge: MatchNetworkBridge,
 	_last_platform_sent_tick = -PLATFORM_UPDATE_TICKS
 	_last_platform_received_tick = -1
 	_platform_update_count = 0
+	_next_touch_ms.clear()
 	var seed := int(Time.get_ticks_usec()) if session.is_host() else 0
 	if not _logic.configure(map_root, seed, session.is_host()): return false
 	if not session.is_host() and not _pending_snapshot.is_empty():
@@ -58,6 +60,7 @@ func reset_map() -> void:
 	_platforms.clear()
 	_last_platform_received_tick = -1
 	_platform_update_count = 0
+	_next_touch_ms.clear()
 
 func get_platform_update_count() -> int:
 	return _platform_update_count
@@ -94,9 +97,27 @@ func start_match() -> bool:
 	_broadcast()
 	return true
 
-func set_player_room(player_id: String, room_id: String) -> bool:
-	return _session != null and _session.is_host() and _logic != null \
-		and _logic.set_player_room(player_id, room_id)
+func set_player_room(player_id: String, room_id: String,
+		broadcast: bool = true) -> bool:
+	if _session == null or not _session.is_host() or _logic == null \
+			or not _logic.set_player_room(player_id, room_id): return false
+	if broadcast and int(_logic.get_snapshot().get("revision", 0)) > 0:
+		_rpc_room_assigned.rpc(player_id, room_id)
+	return true
+
+func get_player_room(player_id: String) -> String:
+	return _logic.get_player_room(player_id) if _logic != null else ""
+
+func announce_player_room(player_id: String, room_id: String, position: Vector2) -> void:
+	if _session == null or not _session.is_host(): return
+	player_travelled.emit(player_id, room_id, position)
+	_rpc_travelled.rpc(player_id, room_id, position)
+
+@rpc("authority", "call_remote", "reliable", 3)
+func _rpc_room_assigned(player_id: String, room_id: String) -> void:
+	if _session == null or _session.is_host() or _logic == null \
+			or multiplayer.get_remote_sender_id() != SERVER_ID: return
+	_logic.apply_player_room(player_id, room_id)
 
 ## Called on the host after its extraction authority accepts a pickup.
 func star_picked(star_id: String) -> bool:
@@ -146,8 +167,11 @@ func request_nearby_door(player_id: String, actor_position: Vector2) -> bool:
 	if _session == null or _logic == null or _map == null: return false
 	var nearest_id := ""
 	var nearest_distance := DOOR_RANGE
+	var current_room := get_player_room(player_id) if _session.is_host() else ""
 	for node in _map.find_children("*", "Marker2D", true, false):
-		if not node.has_method("get_door_id"): continue
+		if not node.has_method("get_door_id") or node.activation_mode != 0: continue
+		if not _session.is_host() and not node.is_visible_in_tree(): continue
+		if not current_room.is_empty() and String(node.get_parent().get_room_id()) != current_room: continue
 		var distance := actor_position.distance_to(node.global_position)
 		if distance <= nearest_distance:
 			nearest_distance = distance
@@ -157,6 +181,23 @@ func request_nearby_door(player_id: String, actor_position: Vector2) -> bool:
 		return _try_enter(player_id, nearest_id)
 	_rpc_door.rpc_id(SERVER_ID, nearest_id)
 	return true
+
+func poll_touch_doors() -> void:
+	if _session == null or not _session.is_host() or _map == null or _bridge == null \
+			or String(_bridge.get_match_state().get("phase", "")) != "running": return
+	for player_id: StringName in _bridge.get_authority().get_player_ids():
+		var key := String(player_id)
+		if Time.get_ticks_msec() < int(_next_touch_ms.get(key, 0)): continue
+		var actor: Node2D = _actor_resolver.call(key) as Node2D
+		if not is_instance_valid(actor): continue
+		var current_room := get_player_room(key)
+		for door in _map.find_children("*", "Marker2D", true, false):
+			if not door.has_method("get_door_id") or door.activation_mode != 1: continue
+			if String(door.get_parent().get_room_id()) != current_room: continue
+			if actor.global_position.distance_to(door.global_position) > 18.0: continue
+			if _try_enter(key, String(door.get_door_id()), true):
+				_next_touch_ms[key] = Time.get_ticks_msec() + 800
+				break
 
 @rpc("any_peer", "call_remote", "reliable", 3)
 func _rpc_snapshot(snapshot: Dictionary) -> void:
@@ -181,12 +222,13 @@ func _rpc_travelled(player_id: String, room_id: String, position: Vector2) -> vo
 	if _session == null or _session.is_host() or multiplayer.get_remote_sender_id() != SERVER_ID:
 		return
 	if not position.is_finite(): return
+	if _logic != null: _logic.apply_player_room(player_id, room_id)
 	if _scripts_enabled and _logic != null and _map.activate_custom_scripts():
 		_map.dispatch_room_enter(player_id, room_id, false)
 	if player_id == String(_session.get_local_identity().get("player_id", "")):
 		player_travelled.emit(player_id, room_id, position)
 
-func _try_enter(player_id: String, door_id: String) -> bool:
+func _try_enter(player_id: String, door_id: String, by_touch: bool = false) -> bool:
 	if _logic == null or not _actor_resolver.is_valid() \
 			or String(_bridge.get_match_state().get("phase", "")) != "running":
 		return false
@@ -195,9 +237,16 @@ func _try_enter(player_id: String, door_id: String) -> bool:
 	var player: Dictionary = _bridge.get_authority().get_snapshot(StringName(player_id))
 	if bool(player.get("dead", true)) or bool(player.get("extracted", false)):
 		return false
+	var allowed := false
+	for door in _map.find_children("*", "Marker2D", true, false):
+		if door.has_method("get_door_id") and String(door.get_door_id()) == door_id:
+			allowed = door.activation_mode == (1 if by_touch else 0)
+			break
+	if not allowed: return false
 	var result: Dictionary = _logic.try_enter_door(player_id, door_id, actor.global_position)
 	if not result.get("ok", false): return false
 	actor.global_position = result.position
+	actor.set_meta("pas_last_safe_floor", result.position)
 	if actor is CharacterBody2D: (actor as CharacterBody2D).velocity = Vector2.ZERO
 	if actor.get("spawn_position") != null: actor.set("spawn_position", result.position)
 	player_travelled.emit(player_id, String(result.room_id), result.position)

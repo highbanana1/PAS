@@ -43,6 +43,9 @@ var _mounted_map_revision := 0
 var _mounted_map_sha := ""
 var _pending_identity: Dictionary = {}
 var _map_state_seen := false
+var _room_fade: ColorRect
+var _travel_sequence := 0
+var _visible_room_id := ""
 
 ## 初始化联机地图中四个星星候选、撤离桌子和本地 HUD，再建立房间界面。
 func _ready() -> void:
@@ -67,6 +70,15 @@ func _ready() -> void:
 	_map_panel.scripts_option_changed.connect(func(enabled: bool) -> void:
 		if is_instance_valid(_map_session_network):
 			_map_session_network.set_scripts_enabled(enabled))
+	var fade_layer := CanvasLayer.new()
+	fade_layer.layer = 100
+	add_child(fade_layer)
+	_room_fade = ColorRect.new()
+	_room_fade.color = Color.BLACK
+	_room_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_room_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_room_fade.visible = false
+	fade_layer.add_child(_room_fade)
 
 ## 逐帧更新比赛结果文本与观战镜头；只让已撤离的本地玩家进入观战。
 func _process(_delta: float) -> void:
@@ -77,7 +89,9 @@ func _process(_delta: float) -> void:
 			and _bridge.is_host_authority():
 		_map_session_network.poll_star_events()
 		_map_session_network.poll_platforms()
+		_map_session_network.poll_touch_doors()
 	_spectator_camera.update_view(local_id, _actors, _bridge)
+	_update_room_visibility(local_id)
 
 ## 从桥读取权威比赛阶段，覆盖等待界面之外的状态文本。
 func _update_match_status(local_id: String) -> void:
@@ -149,6 +163,7 @@ func _make_network() -> void:
 	_map_session_network.name = "MapSessionNetwork"
 	add_child(_map_session_network)
 	_map_session_network.state_applied.connect(_on_map_routes_changed)
+	_map_session_network.player_travelled.connect(_on_map_player_travelled)
 	_map_hazards = MapHazardScript.new()
 	_map_hazards.name = "MapHazardAuthority"
 	add_child(_map_hazards)
@@ -334,6 +349,7 @@ func _ensure_actor(player_id: String, local: bool, seat: int,
 	var spawn_position := Vector2(spawn_x, first_spawn_position.y)
 	if _map_spawns.has(seat): spawn_position = _map_spawns[seat].position
 	actor.position = state.get("position", spawn_position)
+	actor.set_meta("pas_last_safe_floor", actor.position)
 	var camera := actor.get_node_or_null("Camera2D") as Camera2D
 	if camera != null: camera.enabled = local
 	add_child(actor)
@@ -342,6 +358,8 @@ func _ensure_actor(player_id: String, local: bool, seat: int,
 		return
 	_actors[player_id] = actor
 	_actor_seats[player_id] = seat
+	if local and is_instance_valid(_active_map) and _map_spawns.has(seat):
+		_activate_local_room(String(_map_spawns[seat].room_id))
 	if _bridge.is_host_authority() and is_instance_valid(_active_map) \
 			and is_instance_valid(_map_session_network) and _map_spawns.has(seat):
 		_map_session_network.set_player_room(player_id, String(_map_spawns[seat].room_id))
@@ -399,6 +417,7 @@ func _on_map_selected(map_id: String, sha256: String) -> void:
 	_lobby.set_status("地图已更换，等待所有玩家重新加载并准备")
 
 func _remove_imported_map() -> void:
+	_visible_room_id = ""
 	if is_instance_valid(_bridge) and _bridge.is_host_authority():
 		_bridge.get_authority().set_respawn_selector(Callable())
 		_bridge.get_authority().set_enemy_provider(Callable())
@@ -438,12 +457,52 @@ func _reposition_waiting_actors() -> void:
 			* spawn_spacing, first_spawn_position.y)
 		if _map_spawns.has(seat):
 			position = _map_spawns[seat].position
+			if player_id == local_id:
+				_activate_local_room(String(_map_spawns[seat].room_id))
 			if host and is_instance_valid(_map_session_network):
 				_map_session_network.set_player_room(player_id,
 					String(_map_spawns[seat].room_id))
 		actor.global_position = position
+		actor.set_meta("pas_last_safe_floor", position)
 		actor.velocity = Vector2.ZERO
 		if actor.get("spawn_position") != null: actor.set("spawn_position", position)
+
+func _activate_local_room(room_id: String) -> void:
+	if not is_instance_valid(_active_map) or not is_instance_valid(_bridge): return
+	if room_id == _visible_room_id: return
+	_visible_room_id = room_id
+	for room in _active_map.get_rooms():
+		var active := String(room.get_room_id()) == room_id
+		room.visible = active
+		if not _bridge.is_host_authority():
+			room.process_mode = Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
+
+func _update_room_visibility(local_id: String) -> void:
+	if not is_instance_valid(_active_map) or not is_instance_valid(_map_session_network): return
+	var viewed_id := _spectator_camera.get_target_id() \
+		if _spectator_camera.enabled else local_id
+	var viewed_room: String = _map_session_network.get_player_room(viewed_id)
+	if viewed_room.is_empty(): return
+	if not _room_fade.visible: _activate_local_room(viewed_room)
+	for player_id in _actors:
+		var actor: Node2D = _actors[player_id] as Node2D
+		if is_instance_valid(actor):
+			var displayed: bool = _map_session_network.get_player_room(player_id) == viewed_room
+			if not displayed: actor.visible = false
+			elif not actor.get_meta("pas_displayed", true): actor.visible = true
+			actor.set_meta("pas_displayed", displayed)
+
+func _on_map_player_travelled(player_id: String, room_id: String, _position: Vector2) -> void:
+	if not is_instance_valid(_session) or player_id != String(
+			_session.get_local_identity().get("player_id", "")): return
+	_travel_sequence += 1
+	var sequence := _travel_sequence
+	_room_fade.visible = true
+	await get_tree().create_timer(0.18).timeout
+	if sequence != _travel_sequence or not is_instance_valid(_active_map): return
+	_activate_local_room(room_id)
+	await get_tree().create_timer(0.12).timeout
+	if sequence == _travel_sequence: _room_fade.visible = false
 
 ## A respawn is chosen by the host from the detected perimeter rooms.
 func _pick_map_respawn(player_id: StringName, fallback: Vector2) -> Vector2:
@@ -451,7 +510,11 @@ func _pick_map_respawn(player_id: StringName, fallback: Vector2) -> Vector2:
 	var candidate: Dictionary = _map_spawn_candidates[
 		_respawn_random.randi_range(0, _map_spawn_candidates.size() - 1)]
 	if is_instance_valid(_map_session_network):
-		_map_session_network.set_player_room(String(player_id), String(candidate.room_id))
+		_map_session_network.set_player_room(String(player_id), String(candidate.room_id), false)
+		_map_session_network.announce_player_room(String(player_id),
+			String(candidate.room_id), candidate.position)
+	var actor: Node2D = _actors.get(String(player_id)) as Node2D
+	if is_instance_valid(actor): actor.set_meta("pas_last_safe_floor", candidate.position)
 	return candidate.position
 
 ## Re-evaluate usable perimeter rooms whenever the host changes door links.
@@ -474,7 +537,10 @@ func _on_map_routes_changed(snapshot: Dictionary) -> void:
 		actor.global_position = selected.position
 		actor.velocity = Vector2.ZERO
 		actor.spawn_position = selected.position
+		actor.set_meta("pas_last_safe_floor", selected.position)
 		_map_session_network.set_player_room(player_id, String(selected.room_id))
+		if player_id == String(_session.get_local_identity().get("player_id", "")):
+			_activate_local_room(String(selected.room_id))
 
 func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> void:
 	var loaded: Dictionary = MapLoader.load_map(map_id, sha256, _session.get_match_epoch())
@@ -508,7 +574,8 @@ func _on_map_load_requested(map_id: String, sha256: String, revision: int) -> vo
 		_on_map_error("地图路线组件初始化失败")
 		return
 	if _bridge.is_host_authority():
-		_map_hazards.configure(_active_map, _bridge, _resolve_actor)
+		_map_hazards.configure(_active_map, _bridge, _resolve_actor,
+			func(player_id: String) -> String: return _map_session_network.get_player_room(player_id))
 	_map_enemies.configure(_session, _active_map)
 	if _bridge.is_host_authority():
 		_bridge.get_authority().set_enemy_provider(_map_enemies.get_targets)

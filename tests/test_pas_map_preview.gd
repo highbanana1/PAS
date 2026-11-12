@@ -31,6 +31,7 @@ func _run() -> void:
 		var door: Marker2D = room.get_node("Door01")
 		actor.global_position = door.global_position
 		runner._interact()
+		await create_timer(0.35).timeout
 		ok = String(runner.get("_room").get_room_id()) != "room_01"
 	print("PAS_MAP_PREVIEW=", "PASS" if ok else "FAIL")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(preview_path))

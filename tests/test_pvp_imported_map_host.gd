@@ -84,10 +84,21 @@ func _run() -> void:
 	else:
 		actor.global_position = door.global_position
 		pvp._map_session_network.set_player_room(player_id, "room_01")
+		var landing: Dictionary = preload("res://addons/pas_map_runtime/scripts/safe_floor.gd").find_position(
+			pvp._active_map.get_node("Room02"), door.global_position)
 		if not pvp._map_session_network.request_nearby_door(player_id, actor.global_position) \
 				or actor.global_position.distance_to(door.global_position) < 40.0 \
-				or actor.global_position.x < 500.0 \
+				or landing.is_empty() or actor.global_position != landing.position \
 				or pvp._bridge.get_authority().get_snapshot(StringName(player_id)).position != actor.global_position:
+			failures += 1
+		actor.global_position = door.global_position
+		pvp._map_session_network.set_player_room(player_id, "room_01")
+		door.activation_mode = 1
+		if pvp._map_session_network.request_nearby_door(player_id, actor.global_position):
+			failures += 1
+		pvp._map_session_network.poll_touch_doors()
+		if pvp._map_session_network.get_player_room(player_id) != "room_02" \
+				or actor.global_position != landing.position:
 			failures += 1
 	print("PVP_IMPORTED_MAP_HOST_RESULT: ", failures, " failures")
 	quit(0 if failures == 0 else 1)

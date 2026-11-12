@@ -25,11 +25,15 @@ func _run() -> void:
 		push_error("Map session setup failed")
 		quit(1)
 		return
+	if not host.set_player_room("player_1", "room_01"):
+		push_error("Host could not assign the starting room")
+		failures += 1
 	if not host.start_match():
 		push_error("Host could not start map routing")
 		failures += 1
 	var first: Dictionary = host.get_snapshot()
-	if first.routes.size() != 2 or not client.apply_snapshot(first):
+	if first.routes.size() != 2 or not client.apply_snapshot(first) \
+			or client.get_player_room("player_1") != "room_01":
 		push_error("Client did not accept initial door routes")
 		failures += 1
 	if not host.star_picked("star_01"):

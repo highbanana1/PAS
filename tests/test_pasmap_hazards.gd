@@ -27,19 +27,25 @@ func _run() -> void:
 	trap._on_body_entered(actor)
 	if float(actor.get("real_hp")) != initial_health or (trap.collision_mask & 2) == 0 \
 			or (trap.collision_mask & 8) == 0:
+		push_error("Trap affected waiting player or collision masks changed")
 		failures += 1
 	pvp._map_room.set_local_ready(true)
 	pvp._on_start_pressed()
-	if not trap.enabled: failures += 1
+	if not trap.enabled:
+		push_error("Trap did not enable at match start")
+		failures += 1
 	trap._on_body_entered(actor)
+	var returned_to_floor: bool = actor.global_position == actor.get_meta("pas_last_safe_floor")
 	await process_frame
 	if float(actor.get("real_hp")) != initial_health - 15.0 \
-			or actor.velocity.y >= 0.0:
+			or not returned_to_floor:
+		push_error("Trap did not damage and return player to safe floor")
 		failures += 1
 	trap._on_body_entered(actor)
 	trap._on_body_entered(actor)
 	await process_frame
 	if float(actor.get("real_hp")) != initial_health - 30.0:
+		push_error("Repeated trap damage changed")
 		failures += 1
 	var enemy: Enemy = EnemyScene.instantiate() as Enemy
 	enemy.global_position = trap.global_position
@@ -54,9 +60,14 @@ func _run() -> void:
 			enemy_dead = true
 			break
 	if not enemy_dead:
+		push_error("Trap did not kill enemy")
 		failures += 1
 	actor.get_combat_receiver().reset_cell_invincibility()
-	var room: Node2D = map.get_node("Room01")
+	var player_id := String(pvp._actors.keys()[0])
+	var room_id: String = pvp._map_session_network.get_player_room(player_id)
+	var room: Node2D
+	for candidate in map.get_rooms():
+		if candidate.get_room_id() == room_id: room = candidate
 	var ground: TileMapLayer = room.get_node("Ground")
 	var tagged := TileMapLayer.new()
 	tagged.name = "TestTaggedTrap"
@@ -72,6 +83,7 @@ func _run() -> void:
 	pvp._map_hazards._physics_process(1.0 / 60.0)
 	pvp._map_hazards._physics_process(1.0 / 60.0)
 	if float(actor.get("real_hp")) != before_tile - 5.0:
+		push_error("Tagged tile damage changed in current room")
 		failures += 1
 	print("PASMAP_HAZARDS_RESULT: ", failures, " failures")
 	quit(0 if failures == 0 else 1)

@@ -46,7 +46,7 @@ func refresh_spawns() -> void:
 	for room in _map.get_rooms():
 		for marker in room.find_children("*", "Marker2D", true, false):
 			if marker.get_script() != EnemySpawn or not marker.enabled \
-					or not marker.is_visible_in_tree(): continue
+					or not _marker_enabled_in_room(marker, room): continue
 			var id := String(marker.spawn_id)
 			visible[id] = true
 			if not _active_markers.has(id):
@@ -58,6 +58,13 @@ func refresh_spawns() -> void:
 		if is_instance_valid(enemy): enemy.queue_free()
 	_active_markers = visible
 	_send_state()
+
+func _marker_enabled_in_room(marker: Node, room: Node) -> bool:
+	var current := marker
+	while current != room:
+		if current is CanvasItem and not (current as CanvasItem).visible: return false
+		current = current.get_parent()
+	return true
 
 func get_targets() -> Dictionary:
 	var targets := {}

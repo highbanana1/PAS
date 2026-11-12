@@ -30,9 +30,6 @@ static func validate_map(map_root: Node) -> PackedStringArray:
 			errors.append("%s needs a TileMapLayer." % room_id)
 		elif layers[0].tile_set == null:
 			errors.append("%s has no TileSet on its first TileMapLayer." % room_id)
-		var safe_points: Array[Node] = room.find_children("*", "Marker2D", true, false).filter(
-			func(node: Node) -> bool: return node.is_in_group("safe_point"))
-		if safe_points.is_empty(): errors.append("%s needs a safe point." % room_id)
 		for star in room.find_children("*", "Node2D", true, false):
 			if not star.is_in_group("map_star"): continue
 			var star_id := String(star.get("network_entity_id")) if star.is_in_group("network_star") else String(star.get("star_id"))

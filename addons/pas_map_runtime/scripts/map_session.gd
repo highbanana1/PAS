@@ -1,5 +1,6 @@
 extends RefCounted
 class_name PASMapSession
+const SafeFloor = preload("res://addons/pas_map_runtime/scripts/safe_floor.gd")
 
 ## Owns one match's door routing and structure state. Only the host calls
 ## start_match, star_picked and try_enter_door. Clients apply snapshots.
@@ -72,24 +73,29 @@ func set_player_room(player_id: String, room_id: String) -> bool:
 	_player_rooms[player_id] = room_id
 	return true
 
+func get_player_room(player_id: String) -> String:
+	return String(_player_rooms.get(player_id, ""))
+
+func apply_player_room(player_id: String, room_id: String) -> void:
+	if not _authority and _rooms.has(room_id): _player_rooms[player_id] = room_id
+
 func try_enter_door(player_id: String, door_id: String, actor_position: Vector2) -> Dictionary:
 	if not _authority or not _player_rooms.has(player_id) or not _doors.has(door_id):
 		return {"ok": false, "error": "Unknown player or door."}
 	var entry: Dictionary = _doors[door_id]
 	var door: Marker2D = entry.node
-	if entry.room_id != _player_rooms[player_id] or not door.is_visible_in_tree() or \
+	if entry.room_id != _player_rooms[player_id] or \
 		actor_position.distance_to(door.global_position) > 40.0:
 		return {"ok": false, "error": "Player is not at this door."}
 	var destination := String(_routes.get(door_id, ""))
 	if not _rooms.has(destination): return {"ok": false, "error": "Door has no route."}
 	var room: Node = _rooms[destination]
-	for point in room.find_children("*", "Marker2D", true, false):
-		if point.is_in_group("safe_point"):
-			_player_rooms[player_id] = destination
-			_map.dispatch_room_enter(player_id, destination, true)
-			return {"ok": true, "room_id": destination, "position": point.global_position,
-				"revision": _revision}
-	return {"ok": false, "error": "Destination has no safe point."}
+	var landing: Dictionary = SafeFloor.find_position(room, actor_position)
+	if landing.is_empty(): return {"ok": false, "error": "Destination has no walkable floor."}
+	_player_rooms[player_id] = destination
+	_map.dispatch_room_enter(player_id, destination, true)
+	return {"ok": true, "room_id": destination, "position": landing.position,
+		"revision": _revision}
 
 func get_snapshot() -> Dictionary:
 	var variants := {}
@@ -98,7 +104,7 @@ func get_snapshot() -> Dictionary:
 	return {"map_id": String(_map.map_id) if _map != null else "",
 		"revision": _revision, "routes": _routes.duplicate(true),
 		"variants": variants, "stars_picked": _stars_picked_count,
-		"event_name": _last_event}
+		"event_name": _last_event, "player_rooms": _player_rooms.duplicate(true)}
 
 func apply_snapshot(snapshot: Dictionary) -> bool:
 	if _authority or _map == null or String(snapshot.get("map_id", "")) != String(_map.map_id):
@@ -107,19 +113,24 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	var stars_picked := int(snapshot.get("stars_picked", -1))
 	var routes = snapshot.get("routes", null)
 	var variants = snapshot.get("variants", null)
+	var player_rooms = snapshot.get("player_rooms", {})
 	var event_name := String(snapshot.get("event_name", ""))
 	if revision <= _revision or stars_picked < 0 or stars_picked > 256 or \
-		not routes is Dictionary or not variants is Dictionary:
+			not routes is Dictionary or not variants is Dictionary \
+			or not player_rooms is Dictionary:
 		return false
 	if routes.size() != _doors.size() or variants.size() != _variants.size(): return false
 	for door_id in _doors:
 		if not routes.has(door_id) or not _rooms.has(String(routes[door_id])): return false
 	for variant_id in _variants:
 		if not variants.has(variant_id) or not variants[variant_id] is bool: return false
+	for player_id in player_rooms:
+		if not _rooms.has(String(player_rooms[player_id])): return false
 	if not event_name in ["", "match_start", "star_pickup"]: return false
 	if _scripts_enabled and _revision == 0 and not _map.activate_custom_scripts(): return false
 	var previous_revision := _revision
 	_routes = routes.duplicate(true)
+	_player_rooms = player_rooms.duplicate(true)
 	for variant_id in _variants:
 		_variants[variant_id].set_active(variants[variant_id])
 	_revision = revision

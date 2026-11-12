@@ -148,7 +148,16 @@ func _client() -> void:
 			if not door_requested or _travel.is_empty():
 				await create_timer(0.05).timeout
 				continue
-			_write_result({"ok": true, "map_id": String(_pvp._active_map.map_id),
+			await create_timer(0.35).timeout
+			var local_id := String(_pvp._session.get_local_identity().player_id)
+			var room_display_ok: bool = _pvp._visible_room_id == "room_02" \
+				and _pvp._active_map.get_node("Room02").visible \
+				and not _pvp._active_map.get_node("Room01").visible
+			for actor_id in _pvp._actors:
+				if actor_id != local_id and _pvp._map_session_network.get_player_room(
+						actor_id) != "room_02" and _pvp._actors[actor_id].visible:
+					room_display_ok = false
+			_write_result({"ok": room_display_ok, "map_id": String(_pvp._active_map.map_id),
 				"sha256": _pvp._map_room.get_state().sha256,
 				"map_revision": map_revision,
 				"saw_original": _saw_original_after_switch,
@@ -157,7 +166,11 @@ func _client() -> void:
 				"actors": _pvp._actors.size(), "baseline": true,
 				"phase": state.phase,
 				"route_revision": _pvp._map_session_network.get_snapshot().revision,
-				"travel_room": _travel.room_id})
+				"travel_room": _travel.room_id,
+				"room_display_ok": room_display_ok,
+				"visible_room": _pvp._visible_room_id,
+				"room01_visible": _pvp._active_map.get_node("Room01").visible,
+				"room02_visible": _pvp._active_map.get_node("Room02").visible})
 			break
 		await create_timer(0.05).timeout
 	if not _done:

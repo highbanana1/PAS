@@ -5,15 +5,20 @@ const PlayerScene: PackedScene = preload("res://scene/maincharac.tscn")
 const EnemyScene: PackedScene = preload("res://scene/enemy.tscn")
 const EnemySpawn = preload("res://addons/pas_map_runtime/scripts/enemy_spawn.gd")
 const TileHazards = preload("res://addons/pas_map_runtime/scripts/tile_hazard_system.gd")
+const SafeFloor = preload("res://addons/pas_map_runtime/scripts/safe_floor.gd")
 
 var _map: Node2D
 var _player: CharacterBody2D
 var _room: Node2D
+var _room_bottom_y := -INF
 var _routes := {}
 var _rng := RandomNumberGenerator.new()
 var _stars_picked := 0
 var preview_override := ""
 var room_override := ""
+var _transition_cover: ColorRect
+var _transitioning := false
+var _last_travel_ms := 0
 
 func _ready() -> void:
 	var args := {}
@@ -55,18 +60,28 @@ func _ready() -> void:
 	_player.scale = Vector2(0.03, 0.03)
 	_player.collision_mask = 297
 	_player.position = _safe_position(_room)
+	_player.set_meta("pas_last_safe_floor", _player.position)
 	add_child(_player)
 	var camera := _player.get_node_or_null("Camera2D") as Camera2D
 	if camera != null: camera.make_current()
+	var fade_layer := CanvasLayer.new()
+	fade_layer.layer = 100
+	add_child(fade_layer)
+	_transition_cover = ColorRect.new()
+	_transition_cover.color = Color.BLACK
+	_transition_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_transition_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_transition_cover.visible = false
+	fade_layer.add_child(_transition_cover)
 	print("PAS_MAP_PREVIEW_READY room=", _room.get_room_id(), " actor=", _player.name)
 
 func _safe_position(room: Node2D) -> Vector2:
-	for point in room.find_children("*", "Marker2D", true, false):
-		if point.is_in_group("safe_point"): return point.global_position
-	return room.global_position + Vector2(0, -32)
+	var landing: Dictionary = SafeFloor.find_position(room, room.global_position)
+	return landing.position if not landing.is_empty() else room.global_position + Vector2(0, -32)
 
 func _set_room(room: Node2D) -> void:
 	_room = room
+	_room_bottom_y = SafeFloor.lowest_floor_y(room)
 	for candidate in _map.get_rooms():
 		candidate.visible = candidate == room
 		candidate.process_mode = Node.PROCESS_MODE_INHERIT if candidate == room else Node.PROCESS_MODE_DISABLED
@@ -100,19 +115,44 @@ func _interact() -> void:
 			_map.apply_event("star_pickup", _stars_picked, _rng, _reroll_doors)
 			return
 	for door in _room.find_children("*", "Marker2D", true, false):
-		if not door.has_method("get_door_id") \
+		if not door.has_method("get_door_id") or door.activation_mode != 0 \
 				or _player.global_position.distance_to(door.global_position) >= 40.0:
 			continue
-		var destination := String(_routes.get(door.get_instance_id(), ""))
-		for candidate in _map.get_rooms():
-			if String(candidate.get_room_id()) != destination: continue
-			_set_room(candidate)
-			_player.global_position = _safe_position(candidate)
-			_player.velocity = Vector2.ZERO
-			_player.spawn_position = _player.global_position
-			print("PAS_MAP_PREVIEW_TRAVEL room=", destination)
-			return
+		_enter_door(door)
+		return
+
+func _enter_door(door: Marker2D) -> void:
+	if _transitioning: return
+	var destination := String(_routes.get(door.get_instance_id(), ""))
+	for candidate in _map.get_rooms():
+		if String(candidate.get_room_id()) != destination: continue
+		_transitioning = true
+		_transition_cover.visible = true
+		await get_tree().create_timer(0.18).timeout
+		_set_room(candidate)
+		_player.global_position = _safe_position(candidate)
+		_player.set_meta("pas_last_safe_floor", _player.global_position)
+		_player.velocity = Vector2.ZERO
+		_player.spawn_position = _player.global_position
+		await get_tree().create_timer(0.12).timeout
+		_transition_cover.visible = false
+		_transitioning = false
+		_last_travel_ms = Time.get_ticks_msec()
+		print("PAS_MAP_PREVIEW_TRAVEL room=", destination)
+		return
 
 func _physics_process(_delta: float) -> void:
 	if is_instance_valid(_player) and is_instance_valid(_room):
+		if _player.is_on_floor(): _player.set_meta("pas_last_safe_floor", _player.global_position)
+		if _room_bottom_y > -INF and _player.has_meta("pas_last_safe_floor") \
+				and _player.global_position.y > \
+				_room_bottom_y + 80.0:
+			_player.global_position = _player.get_meta("pas_last_safe_floor")
+			_player.velocity = Vector2.ZERO
 		TileHazards.apply_to(_player, _room, true)
+		if not _transitioning and Time.get_ticks_msec() - _last_travel_ms > 800:
+			for door in _room.find_children("*", "Marker2D", true, false):
+				if door.has_method("get_door_id") and door.activation_mode == 1 \
+						and _player.global_position.distance_to(door.global_position) < 18.0:
+					_enter_door(door)
+					break

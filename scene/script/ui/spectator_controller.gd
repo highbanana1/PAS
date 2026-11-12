@@ -4,6 +4,9 @@ extends Camera2D
 ## 只控制本地观战镜头；玩家状态始终从权威桥或客户端副本读取。
 var _target_id: String = ""
 
+func get_target_id() -> String:
+	return _target_id
+
 ## 本地玩家尚未撤离时使用其角色镜头；撤离后跟随可观战的其他角色。
 func update_view(local_id: String, actors: Dictionary, bridge: MatchNetworkBridge) -> void:
 	if bridge == null or local_id.is_empty() or not actors.has(local_id): return

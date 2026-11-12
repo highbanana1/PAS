@@ -47,7 +47,8 @@ func _run() -> void:
 			- float(client.get("platform_x", 1000.0))) < 16.0 \
 		and bool(client.get("baseline", false)) \
 		and String(host.get("travel_room", "")) == "room_02" \
-		and String(host.get("travel_room", "")) == String(client.get("travel_room", ""))
+		and String(host.get("travel_room", "")) == String(client.get("travel_room", "")) \
+		and bool(client.get("room_display_ok", false))
 	_finish(ok, "host=" + JSON.stringify(host) + " client=" + JSON.stringify(client), folder)
 
 func _wait_json(path: String, timeout_ms: int) -> Dictionary:
