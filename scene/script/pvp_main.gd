@@ -523,6 +523,7 @@ func _on_map_routes_changed(snapshot: Dictionary) -> void:
 	if not is_instance_valid(_active_map) or not is_instance_valid(_bridge) \
 			or not _bridge.is_host_authority(): return
 	if is_instance_valid(_map_enemies): _map_enemies.refresh_spawns()
+	if is_instance_valid(_map_hazards): _map_hazards.refresh_room_bottoms()
 	_map_spawn_candidates = MapLoader.spawn_candidates(_active_map,
 		snapshot.get("routes", {}))
 	_map_spawns = MapLoader.assign_spawns(_map_spawn_candidates,

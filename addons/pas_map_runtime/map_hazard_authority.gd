@@ -21,7 +21,11 @@ func configure(map_root: Node2D, bridge: MatchNetworkBridge,
 	_actor_resolver = actor_resolver
 	_room_resolver = room_resolver
 	_next_hit_tick.clear()
+	refresh_room_bottoms()
+
+func refresh_room_bottoms() -> void:
 	_room_bottoms.clear()
+	if _map == null: return
 	for room in _map.get_rooms():
 		_room_bottoms[String(room.get_room_id())] = SafeFloor.lowest_floor_y(room)
 

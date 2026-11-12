@@ -6,7 +6,8 @@ static func find_position(room: Node, preferred: Vector2, actor_half_height: flo
 	var best_distance := INF
 	for node in room.find_children("*", "TileMapLayer", true, false):
 		var layer := node as TileMapLayer
-		if layer.tile_set == null or layer.tile_set.get_physics_layers_count() == 0: continue
+		if not _layer_active(layer, room) or layer.tile_set == null \
+				or layer.tile_set.get_physics_layers_count() == 0: continue
 		for cell in layer.get_used_cells():
 			var floor_tile: TileData = layer.get_cell_tile_data(cell)
 			if floor_tile == null or floor_tile.get_collision_polygons_count(0) == 0: continue
@@ -26,10 +27,19 @@ static func lowest_floor_y(room: Node) -> float:
 	var bottom := -INF
 	for node in room.find_children("*", "TileMapLayer", true, false):
 		var layer := node as TileMapLayer
-		if layer.tile_set == null or layer.tile_set.get_physics_layers_count() == 0: continue
+		if not _layer_active(layer, room) or layer.tile_set == null \
+				or layer.tile_set.get_physics_layers_count() == 0: continue
 		for cell in layer.get_used_cells():
 			var tile: TileData = layer.get_cell_tile_data(cell)
 			if tile == null or tile.get_collision_polygons_count(0) == 0: continue
 			bottom = maxf(bottom, layer.to_global(layer.map_to_local(cell)).y \
 				+ layer.tile_set.tile_size.y * 0.5)
 	return bottom
+
+static func _layer_active(layer: TileMapLayer, room: Node) -> bool:
+	if not layer.enabled: return false
+	var node: Node = layer
+	while node != room:
+		if node is CanvasItem and not (node as CanvasItem).visible: return false
+		node = node.get_parent()
+	return true
