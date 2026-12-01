@@ -11,6 +11,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	var dynamic := "--dynamic-layouts" in OS.get_cmdline_user_args()
 	var folder := OS.get_temp_dir().path_join("pas-pvp-map-%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(folder)
 	var ready_path := folder.path_join("ready.json")
@@ -18,6 +19,7 @@ func _run() -> void:
 	var client_path := folder.path_join("client.json")
 	var base := PackedStringArray(["--headless", "--path",
 		ProjectSettings.globalize_path("res://"), "--script", FIXTURE, "--"])
+	if dynamic: base.append("--map=dynamic_room_demo")
 	var host_args := base.duplicate()
 	host_args.append_array(PackedStringArray(["--role=host", "--port=0",
 		"--ready=" + ready_path, "--result=" + host_path]))
@@ -32,7 +34,16 @@ func _run() -> void:
 	_client_pid = OS.create_process(OS.get_executable_path(), client_args, false)
 	var client: Dictionary = await _wait_json(client_path, 30000)
 	var host: Dictionary = await _wait_json(host_path, 5000)
+	if dynamic:
+		var layout_ok: bool = client.get("ok", false) and host.get("ok", false) \
+			and client.get("routes") == host.get("routes")
+		_finish(layout_ok, "host=" + JSON.stringify(host) + " client=" + JSON.stringify(client), folder)
+		return
 	var hash := String(ready.get("sha256", ""))
+	var tick_gap := int(host.get("platform_tick", -1)) - int(client.get("platform_tick", -1))
+	# The host is sampled after the client writes its result. Compare the last
+	# received target against how far the platform can move in the elapsed ticks.
+	var platform_tolerance := 3.0 + float(host.get("platform_speed", 0.0)) * float(tick_gap) / 60.0
 	var ok := bool(client.get("ok", false)) and bool(host.get("ok", false)) \
 		and String(client.get("map_id", "")) == "demo_map" \
 		and String(host.get("map_id", "")) == "demo_map" \
@@ -43,8 +54,9 @@ func _run() -> void:
 		and int(client.get("map_revision", 0)) == 3 \
 		and bool(client.get("saw_original", false)) \
 		and int(client.get("platform_updates", 0)) > 0 \
+		and tick_gap >= 0 and tick_gap <= 60 \
 		and absf(float(host.get("platform_x", -1000.0)) \
-			- float(client.get("platform_x", 1000.0))) < 16.0 \
+			- float(client.get("platform_x", 1000.0))) <= platform_tolerance \
 		and bool(client.get("baseline", false)) \
 		and String(host.get("travel_room", "")) == "room_02" \
 		and String(host.get("travel_room", "")) == String(client.get("travel_room", "")) \

@@ -11,7 +11,10 @@ var _rooms := {}
 var _doors := {}
 var _variants := {}
 var _routes := {}
+var _layouts := {}
+var _layout_id := ""
 var _player_rooms := {}
+var _arrival_contacts := {}
 var _picked_stars := {}
 var _stars_picked_count: int = 0
 var _revision: int = 0
@@ -30,7 +33,10 @@ func configure(map_root: Node2D, seed: int, is_authority: bool) -> bool:
 	_doors.clear()
 	_variants.clear()
 	_routes.clear()
+	_layouts = map_root.room_layouts.duplicate(true)
+	_layout_id = ""
 	_player_rooms.clear()
+	_arrival_contacts.clear()
 	_picked_stars.clear()
 	_stars_picked_count = 0
 	_revision = 0
@@ -53,7 +59,11 @@ func configure(map_root: Node2D, seed: int, is_authority: bool) -> bool:
 func start_match() -> bool:
 	if not _authority or _map == null or _revision != 0: return false
 	if _scripts_enabled and not _map.activate_custom_scripts(): return false
-	_map.apply_event("match_start", 0, _rng, _reroll_routes, true)
+	if _layouts.is_empty():
+		_map.apply_event("match_start", 0, _rng, _reroll_routes, true)
+	else:
+		_select_layout("a")
+		_map.apply_event("match_start", 0, _rng, _keep_layout, true)
 	_revision = 1
 	_last_event = "match_start"
 	return true
@@ -63,7 +73,13 @@ func star_picked(star_id: String) -> bool:
 		return false
 	_picked_stars[star_id] = true
 	_stars_picked_count = _picked_stars.size()
-	_map.apply_event("star_pickup", _stars_picked_count, _rng, _reroll_routes, true)
+	if _layouts.is_empty():
+		_map.apply_event("star_pickup", _stars_picked_count, _rng, _reroll_routes, true)
+	else:
+		var actions: PackedStringArray = _map.apply_event(
+			"star_pickup", _stars_picked_count, _rng, _keep_layout, true)
+		if actions.has("reroll_doors"):
+			_select_layout("b" if _layout_id == "a" else "a")
 	_revision += 1
 	_last_event = "star_pickup"
 	return true
@@ -71,6 +87,7 @@ func star_picked(star_id: String) -> bool:
 func set_player_room(player_id: String, room_id: String) -> bool:
 	if not _authority or player_id.is_empty() or not _rooms.has(room_id): return false
 	_player_rooms[player_id] = room_id
+	_arrival_contacts.erase(player_id)
 	return true
 
 func get_player_room(player_id: String) -> String:
@@ -79,20 +96,38 @@ func get_player_room(player_id: String) -> String:
 func apply_player_room(player_id: String, room_id: String) -> void:
 	if not _authority and _rooms.has(room_id): _player_rooms[player_id] = room_id
 
+## A touch door used as an entrance re-arms after the player leaves its radius.
+func update_door_contact(player_id: String, actor_position: Vector2, radius: float) -> void:
+	if not _arrival_contacts.has(player_id): return
+	var door: Marker2D = _doors[_arrival_contacts[player_id]].node
+	if actor_position.distance_to(door.global_position) > radius:
+		_arrival_contacts.erase(player_id)
+
 func try_enter_door(player_id: String, door_id: String, actor_position: Vector2) -> Dictionary:
 	if not _authority or not _player_rooms.has(player_id) or not _doors.has(door_id):
 		return {"ok": false, "error": "Unknown player or door."}
 	var entry: Dictionary = _doors[door_id]
 	var door: Marker2D = entry.node
+	if _arrival_contacts.get(player_id) == door_id:
+		return {"ok": false, "error": "Leave the arrival door before re-entering."}
 	if entry.room_id != _player_rooms[player_id] or \
 		actor_position.distance_to(door.global_position) > 40.0:
 		return {"ok": false, "error": "Player is not at this door."}
 	var destination := String(_routes.get(door_id, ""))
 	if not _rooms.has(destination): return {"ok": false, "error": "Door has no route."}
 	var room: Node = _rooms[destination]
-	var landing: Dictionary = SafeFloor.find_position(room, actor_position)
+	var preferred := actor_position
+	var arrival: Marker2D
+	if not _layout_id.is_empty():
+		var arrival_id: String = _layouts[_layout_id][door_id]
+		arrival = _doors[arrival_id].node
+		preferred = arrival.global_position
+	var landing: Dictionary = SafeFloor.find_position(room, preferred)
 	if landing.is_empty(): return {"ok": false, "error": "Destination has no walkable floor."}
 	_player_rooms[player_id] = destination
+	_arrival_contacts.erase(player_id)
+	if arrival != null and arrival.activation_mode == 1:
+		_arrival_contacts[player_id] = String(arrival.get_door_id())
 	_map.dispatch_room_enter(player_id, destination, true)
 	return {"ok": true, "room_id": destination, "position": landing.position,
 		"revision": _revision}
@@ -104,7 +139,8 @@ func get_snapshot() -> Dictionary:
 	return {"map_id": String(_map.map_id) if _map != null else "",
 		"revision": _revision, "routes": _routes.duplicate(true),
 		"variants": variants, "stars_picked": _stars_picked_count,
-		"event_name": _last_event, "player_rooms": _player_rooms.duplicate(true)}
+		"event_name": _last_event, "player_rooms": _player_rooms.duplicate(true),
+		"layout_id": _layout_id}
 
 func apply_snapshot(snapshot: Dictionary) -> bool:
 	if _authority or _map == null or String(snapshot.get("map_id", "")) != String(_map.map_id):
@@ -114,12 +150,17 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	var routes = snapshot.get("routes", null)
 	var variants = snapshot.get("variants", null)
 	var player_rooms = snapshot.get("player_rooms", {})
+	var layout_id := String(snapshot.get("layout_id", ""))
 	var event_name := String(snapshot.get("event_name", ""))
 	if revision <= _revision or stars_picked < 0 or stars_picked > 256 or \
 			not routes is Dictionary or not variants is Dictionary \
 			or not player_rooms is Dictionary:
 		return false
 	if routes.size() != _doors.size() or variants.size() != _variants.size(): return false
+	if _layouts.is_empty():
+		if not layout_id.is_empty(): return false
+	elif not _layouts.has(layout_id) or routes != _room_routes(layout_id):
+		return false
 	for door_id in _doors:
 		if not routes.has(door_id) or not _rooms.has(String(routes[door_id])): return false
 	for variant_id in _variants:
@@ -130,6 +171,7 @@ func apply_snapshot(snapshot: Dictionary) -> bool:
 	if _scripts_enabled and _revision == 0 and not _map.activate_custom_scripts(): return false
 	var previous_revision := _revision
 	_routes = routes.duplicate(true)
+	_layout_id = layout_id
 	_player_rooms = player_rooms.duplicate(true)
 	for variant_id in _variants:
 		_variants[variant_id].set_active(variants[variant_id])
@@ -153,3 +195,17 @@ func _reroll_routes() -> void:
 		if other_rooms.is_empty(): other_rooms = choices
 		if other_rooms.is_empty(): continue
 		_routes[door_id] = other_rooms[_rng.randi_range(0, other_rooms.size() - 1)]
+
+func _keep_layout() -> void:
+	pass
+
+func _select_layout(layout_id: String) -> void:
+	_routes = _room_routes(layout_id)
+	_layout_id = layout_id
+
+func _room_routes(layout_id: String) -> Dictionary:
+	var routes := {}
+	var links: Dictionary = _layouts[layout_id]
+	for exit_id in links:
+		routes[exit_id] = _doors[links[exit_id]].room_id
+	return routes

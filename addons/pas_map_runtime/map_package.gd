@@ -14,11 +14,13 @@ const Spawn = preload("res://addons/pas_map_runtime/scripts/player_spawn.gd")
 const EnemySpawn = preload("res://addons/pas_map_runtime/scripts/enemy_spawn.gd")
 const Extraction = preload("res://addons/pas_map_runtime/scripts/extraction_point.gd")
 const Hook = preload("res://addons/pas_map_runtime/scripts/map_event_hook.gd")
+const RoomGraph = preload("res://addons/pas_map_runtime/scripts/room_graph.gd")
 const RuntimeStar = preload("res://scene/script/winning_point.gd")
 const RuntimeTable: PackedScene = preload("res://scene/wtable.tscn")
 const StarTexture: Texture2D = preload("res://asset/pic/Star.png")
 
 const SCHEMA := 2
+const LAYOUT_SCHEMA := 3
 const MAX_BYTES := 16 * 1024 * 1024
 const MAX_ROOMS := 64
 const MAX_CELLS := 200000
@@ -41,6 +43,12 @@ static func export_scene(map_root: Node, path: String) -> Dictionary:
 		if encoded.has("error"):
 			return {"ok": false, "errors": PackedStringArray([encoded.error])}
 		data.rooms.append(encoded)
+	if not map_root.room_layouts.is_empty():
+		data.schema = LAYOUT_SCHEMA
+		data.room_layouts = map_root.room_layouts
+		var graph_errors := RoomGraph.validate(data.room_layouts, data.rooms)
+		if not graph_errors.is_empty():
+			return {"ok": false, "errors": graph_errors}
 	var text_data := JSON.stringify(data)
 	if text_data.to_utf8_buffer().size() > MAX_BYTES:
 		return {"ok": false, "errors": PackedStringArray(["Map package exceeds 16 MiB."])}
@@ -75,7 +83,8 @@ static func validate_data(data: Variant) -> PackedStringArray:
 	var errors := PackedStringArray()
 	if not data is Dictionary:
 		return PackedStringArray(["Map package is not an object."])
-	if data.get("schema", -1) != SCHEMA:
+	var schema: Variant = data.get("schema", -1)
+	if schema != SCHEMA and schema != LAYOUT_SCHEMA:
 		errors.append("Unsupported map schema.")
 	var map_id := String(data.get("map_id", ""))
 	if not _safe_id(map_id): errors.append("Map ID is invalid.")
@@ -114,6 +123,10 @@ static func validate_data(data: Variant) -> PackedStringArray:
 		if room is Dictionary:
 			errors.append_array(_validate_content(room, seen_rooms, 0))
 	if not errors.is_empty(): return errors
+	if schema == LAYOUT_SCHEMA:
+		errors.append_array(RoomGraph.validate(data.get("room_layouts"), rooms))
+	elif data.has("room_layouts"):
+		errors.append("Room layouts require map schema 3.")
 	if errors.is_empty():
 		var cell_count := 0
 		for room in rooms: cell_count += _count_cells(room)
@@ -310,13 +323,15 @@ static func _count_cells(content: Dictionary) -> int:
 	return count
 
 static func instantiate_data(data: Dictionary, local_preview: bool = false) -> Dictionary:
-	if not local_preview:
+	if not local_preview or data.get("schema") == LAYOUT_SCHEMA:
 		var errors := validate_data(data)
 		if not errors.is_empty(): return {"ok": false, "errors": errors}
 	var map := Node2D.new()
 	map.name = String(data.map_id).to_pascal_case()
 	map.set_script(MapRoot)
 	map.map_id = String(data.map_id)
+	if int(data.get("schema", SCHEMA)) == LAYOUT_SCHEMA:
+		map.room_layouts = data.room_layouts.duplicate(true)
 	map.version = int(data.get("version", 1))
 	map.test_seed = int(data.get("test_seed", 42))
 	var authored_rules: Array[PASMapEventRule] = []
@@ -380,14 +395,16 @@ static func _encode_content(parent: Node, data: Dictionary, scripts: Array) -> S
 			data.enemy_spawns.append({"id": node.spawn_id, "type": node.enemy_type,
 				"enabled": node.enabled,
 				"position": _vec(node.position)})
-		elif node.get_script() == Extraction:
-			data.extraction_points.append({"id": node.point_id, "name": node.name,
+		elif node.get_script() == Extraction or node.is_in_group("table"):
+			var point_id := String(node.network_entity_id) if node.is_in_group("table") else String(node.point_id)
+			data.extraction_points.append({"id": point_id, "name": node.name,
 				"position": _vec(node.position), "radius": node.extraction_radius})
 		elif node.has_method("get_door_id"):
 			data.doors.append({"id": node.get_door_id(), "name": node.name, "position": _vec(node.position),
 				"destinations": Array(node.destination_room_ids), "activation_mode": node.activation_mode})
 		elif node.is_in_group("map_star"):
-			data.stars.append({"id": String(node.star_id), "name": node.name, "position": _vec(node.position)})
+			var star_id := String(node.network_entity_id) if node.is_in_group("network_star") else String(node.star_id)
+			data.stars.append({"id": star_id, "name": node.name, "position": _vec(node.position)})
 		elif node is PASMapTrap:
 			data.traps.append({"name": node.name, "position": _vec(node.position), "damage": node.damage,
 				"bounce": _vec(node.bounce_velocity), "players": node.affect_players,

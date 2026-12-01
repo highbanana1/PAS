@@ -22,12 +22,70 @@ func _run() -> void:
 	_pvp.listen_port = int(args.get("port", "0"))
 	root.add_child(_pvp)
 	current_scene = _pvp
-	if String(args.get("role", "")) == "host":
+	var hosting := String(args.get("role", "")) == "host"
+	if args.get("map") == "dynamic_room_demo":
+		if hosting:
+			await _host_dynamic(String(args.get("ready", "")))
+		else:
+			await _client_dynamic()
+	elif hosting:
 		await _host(String(args.get("ready", "")))
 	else:
 		await _client()
 	if is_instance_valid(_pvp._session): _pvp._session.stop()
 	quit(0 if _success else 1)
+
+func _host_dynamic(ready_path: String) -> void:
+	_pvp._map_panel.select_map("dynamic_room_demo",
+		FileAccess.get_sha256("res://maps/packages/dynamic_room_demo.pasmap"))
+	await _pvp._on_host_pressed()
+	if not is_instance_valid(_pvp._active_map):
+		_write_result({"ok": false, "error": "host map mount failed"})
+		return
+	_pvp._map_room.set_local_ready(true)
+	_write_json(ready_path, {"port": _pvp._session.get_port()})
+	var deadline := Time.get_ticks_msec() + 12000
+	while not _pvp._map_room.can_start() or _pvp._actors.size() != 2:
+		if Time.get_ticks_msec() >= deadline:
+			_write_result({"ok": false, "error": "players did not ready"})
+			return
+		await create_timer(0.05).timeout
+	_pvp._on_start_pressed()
+	var network: Node = _pvp._map_session_network
+	var opening: Dictionary = network.get_snapshot()
+	var authority: MatchAuthority = _pvp._bridge.get_authority()
+	var host_id := String(_pvp._session.get_local_identity().player_id)
+	var star_id: String = String(authority.get_extraction_state().stars.keys()[0])
+	var star: Dictionary = authority.get_extraction_state().stars[star_id]
+	_pvp._actors[host_id].global_position = star.position
+	if not authority.submit_command(StringName(host_id), {"type": "star_pickup",
+			"star_id": star_id, "expected_revision": star.revision}):
+		_write_result({"ok": false, "error": "host could not pick up the star"})
+		return
+	network.poll_star_events()
+	var latest: Dictionary = network.get_snapshot()
+	var ok: bool = opening.layout_id == "a" and opening.routes.r1_right == "room_02" \
+		and latest.layout_id == "b" and latest.routes.r1_right == "room_04"
+	_write_result({"ok": ok, "opening": opening.layout_id, "active": latest.layout_id, "routes": latest.routes})
+	var client_path := _result_path.get_base_dir().path_join("client.json")
+	while not FileAccess.file_exists(client_path) and Time.get_ticks_msec() < deadline:
+		await create_timer(0.05).timeout
+
+func _client_dynamic() -> void:
+	_pvp._lobby.set_address("127.0.0.1")
+	await _pvp._join_with_identity({})
+	var deadline := Time.get_ticks_msec() + 12000
+	while Time.get_ticks_msec() < deadline:
+		if is_instance_valid(_pvp._active_map):
+			_pvp._map_room.set_local_ready(true)
+			var snapshot: Dictionary = _pvp._map_session_network.get_snapshot()
+			if _pvp._bridge.has_baseline() and snapshot.get("layout_id") == "b":
+				_write_result({"ok": _pvp._active_map.get_rooms().size() == 4
+						and snapshot.routes.r1_right == "room_04",
+					"active": snapshot.layout_id, "routes": snapshot.routes})
+				return
+		await create_timer(0.05).timeout
+	_write_result({"ok": false, "error": "layout B did not reach client"})
 
 func _host(ready_path: String) -> void:
 	_pvp._map_panel.select_map("demo_map",
@@ -96,13 +154,15 @@ func _host(ready_path: String) -> void:
 			var client_deadline := Time.get_ticks_msec() + 5000
 			while not FileAccess.file_exists(client_path) and Time.get_ticks_msec() < client_deadline:
 				await create_timer(0.05).timeout
+			var platform: PASMovingPlatform = _pvp._active_map.get_node("Room02/MovingPlatform")
 			_write_result({"ok": switched and int(_pvp._map_room.get_state().map_revision) == 3 \
 				and String(match_state.get("phase", "")) == "running" \
 					and not _travel.is_empty(), "map_id": String(_pvp._active_map.map_id),
 				"players": _pvp._actors.size(), "phase": match_state.get("phase", ""),
 				"map_revision": _pvp._map_room.get_state().map_revision,
 				"route_revision": _pvp._map_session_network.get_snapshot().revision,
-				"platform_x": _pvp._active_map.get_node("Room02/MovingPlatform").position.x,
+				"platform_x": platform.position.x, "platform_speed": platform.speed,
+				"platform_tick": _pvp._bridge.get_authority().get_tick(),
 				"travel_room": _travel.get("room_id", "")})
 			break
 		await create_timer(0.05).timeout
@@ -157,12 +217,14 @@ func _client() -> void:
 				if actor_id != local_id and _pvp._map_session_network.get_player_room(
 						actor_id) != "room_02" and _pvp._actors[actor_id].visible:
 					room_display_ok = false
+			var platform: PASMovingPlatform = _pvp._active_map.get_node("Room02/MovingPlatform")
 			_write_result({"ok": room_display_ok, "map_id": String(_pvp._active_map.map_id),
 				"sha256": _pvp._map_room.get_state().sha256,
 				"map_revision": map_revision,
 				"saw_original": _saw_original_after_switch,
 				"platform_updates": _pvp._map_session_network.get_platform_update_count(),
-				"platform_x": _pvp._active_map.get_node("Room02/MovingPlatform").position.x,
+				"platform_x": platform._network_target.x,
+				"platform_tick": _pvp._map_session_network._last_platform_received_tick,
 				"actors": _pvp._actors.size(), "baseline": true,
 				"phase": state.phase,
 				"route_revision": _pvp._map_session_network.get_snapshot().revision,

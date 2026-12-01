@@ -183,13 +183,14 @@ func request_nearby_door(player_id: String, actor_position: Vector2) -> bool:
 	return true
 
 func poll_touch_doors() -> void:
-	if _session == null or not _session.is_host() or _map == null or _bridge == null \
+	if _session == null or not _session.is_host() or _map == null or _logic == null or _bridge == null \
 			or String(_bridge.get_match_state().get("phase", "")) != "running": return
 	for player_id: StringName in _bridge.get_authority().get_player_ids():
 		var key := String(player_id)
-		if Time.get_ticks_msec() < int(_next_touch_ms.get(key, 0)): continue
 		var actor: Node2D = _actor_resolver.call(key) as Node2D
 		if not is_instance_valid(actor): continue
+		_logic.update_door_contact(key, actor.global_position, 18.0)
+		if Time.get_ticks_msec() < int(_next_touch_ms.get(key, 0)): continue
 		var current_room := get_player_room(key)
 		for door in _map.find_children("*", "Marker2D", true, false):
 			if not door.has_method("get_door_id") or door.activation_mode != 1: continue

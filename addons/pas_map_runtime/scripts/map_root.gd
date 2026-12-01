@@ -5,6 +5,7 @@ extends Node2D
 @export var version: int = 1
 @export var test_seed: int = 42
 @export var event_rules: Array[PASMapEventRule] = []
+@export var room_layouts: Dictionary = {}
 var _custom_scripts_activated := false
 
 func get_rooms() -> Array[Node]:
