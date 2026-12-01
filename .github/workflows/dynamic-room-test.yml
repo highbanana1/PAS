@@ -11,8 +11,6 @@ jobs:
   enet:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      PAS_TEST_ARTIFACTS: ${{ runner.temp }}/pas-room-report
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -20,7 +18,9 @@ jobs:
       - name: Install Godot 4.7.2
         shell: bash
         run: |
-          mkdir -p "$PAS_TEST_ARTIFACTS"
+          report_dir="$RUNNER_TEMP/pas-room-report"
+          mkdir -p "$report_dir"
+          echo "PAS_TEST_ARTIFACTS=$report_dir" >> "$GITHUB_ENV"
           cd "$RUNNER_TEMP"
           asset=Godot_v4.7.2-stable_linux.x86_64
           curl --fail --location --retry 3 "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$asset.zip" --output "$asset.zip"
