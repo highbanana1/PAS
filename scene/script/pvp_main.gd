@@ -46,6 +46,7 @@ var _map_state_seen := false
 var _room_fade: ColorRect
 var _travel_sequence := 0
 var _visible_room_id := ""
+var _last_move_input := Vector2.ZERO
 
 ## 初始化联机地图中四个星星候选、撤离桌子和本地 HUD，再建立房间界面。
 func _ready() -> void:
@@ -92,6 +93,21 @@ func _process(_delta: float) -> void:
 		_map_session_network.poll_touch_doors()
 	_spectator_camera.update_view(local_id, _actors, _bridge)
 	_update_room_visibility(local_id)
+
+## Bind keyboard movement to the same authority path used by combat.
+func _physics_process(_delta: float) -> void:
+	if not is_instance_valid(_bridge) or not _bridge.can_submit_command():
+		_last_move_input = Vector2.ZERO
+		return
+	var actor := _actors.get(String(_bridge.get_local_player_id())) as CharacterBody2D
+	if not is_instance_valid(actor) or actor.get("is_dead") or actor.get("_extracted"):
+		_last_move_input = Vector2.ZERO
+		return
+	var direction := Vector2(Input.get_axis("left", "right"), Input.get_axis("up", "down"))
+	if direction != _last_move_input and _bridge.submit_move(direction) > 0:
+		_last_move_input = direction
+	if Input.is_action_just_pressed("jump"): _bridge.submit_jump()
+	if Input.is_action_just_pressed("dash"): _bridge.submit_dash(direction)
 
 ## 从桥读取权威比赛阶段，覆盖等待界面之外的状态文本。
 func _update_match_status(local_id: String) -> void:
