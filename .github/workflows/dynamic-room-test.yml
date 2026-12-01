@@ -1,0 +1,52 @@
+name: PAS dynamic room test
+
+on:
+  push:
+    branches: [feature/dynamic-room-layouts]
+
+permissions:
+  contents: read
+
+jobs:
+  enet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PAS_TEST_ARTIFACTS: ${{ runner.temp }}/pas-room-report
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Godot 4.7.2
+        shell: bash
+        run: |
+          mkdir -p "$PAS_TEST_ARTIFACTS"
+          cd "$RUNNER_TEMP"
+          asset=Godot_v4.7.2-stable_linux.x86_64
+          curl --fail --location --retry 3 "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$asset.zip" --output "$asset.zip"
+          printf '%s  %s\n' cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4 "$asset.zip" | sha256sum --check
+          unzip -q "$asset.zip"
+          install -m 755 "$asset" godot
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Import Godot resources
+        shell: bash
+        run: timeout 180s godot --headless --path . --editor --import 2>&1 | tee "$PAS_TEST_ARTIFACTS/import.log"
+      - name: Run two PAS peers and verify both doors
+        shell: bash
+        run: |
+          timeout 55s godot --headless --path . --script res://tests/test_pvp_imported_map_enet.gd -- --dynamic-layouts 2>&1 | tee "$PAS_TEST_ARTIFACTS/runner.log"
+          grep -q '^PVP_IMPORTED_MAP_ENET=PASS ' "$PAS_TEST_ARTIFACTS/runner.log"
+      - name: Publish result
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$PAS_TEST_ARTIFACTS/runner.log" ]]; then
+            tail -n 12 "$PAS_TEST_ARTIFACTS/runner.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Save both peers' logs and JSON
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pas-dynamic-room-report
+          path: ${{ env.PAS_TEST_ARTIFACTS }}
+          retention-days: 14

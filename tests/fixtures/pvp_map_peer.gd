@@ -1,6 +1,7 @@
 extends SceneTree
 
 const PvpScene: PackedScene = preload("res://scene/pvp_main.tscn")
+const DYNAMIC_TIMEOUT_MS := 8000
 
 var _pvp: Node2D
 var _result_path := ""
@@ -55,37 +56,111 @@ func _host_dynamic(ready_path: String) -> void:
 	var opening: Dictionary = network.get_snapshot()
 	var authority: MatchAuthority = _pvp._bridge.get_authority()
 	var host_id := String(_pvp._session.get_local_identity().player_id)
-	var star_id: String = String(authority.get_extraction_state().stars.keys()[0])
-	var star: Dictionary = authority.get_extraction_state().stars[star_id]
-	_pvp._actors[host_id].global_position = star.position
-	if not authority.submit_command(StringName(host_id), {"type": "star_pickup",
-			"star_id": star_id, "expected_revision": star.revision}):
-		_write_result({"ok": false, "error": "host could not pick up the star"})
+	var remote_id := ""
+	for player_id in _pvp._actors:
+		if player_id != host_id: remote_id = player_id
+	var stars: Dictionary = authority.get_extraction_state().stars
+	if opening.get("layout_id") != "a" or stars.size() != 1 or remote_id.is_empty():
+		_write_result({"ok": false, "error": "expected layout A, one active star and a client"})
 		return
-	network.poll_star_events()
+	var first_room: Node2D = _pvp._active_map.get_node("Room01")
+	var exit: Marker2D = first_room.get_node("Door_right")
+	var star: Dictionary = stars.values()[0]
+	var host_actor: CharacterBody2D = _pvp._actors[host_id]
+	var client_actor: CharacterBody2D = _pvp._actors[remote_id]
+	# Arrange the starting positions. All travel and pickups below use gameplay.
+	host_actor.global_position = first_room.to_global(Vector2(-180, 64))
+	host_actor.velocity = Vector2.ZERO
+	var trips: Array[Dictionary] = []
+	network.player_travelled.connect(func(player_id: String, room_id: String, position: Vector2) -> void:
+		if player_id == remote_id:
+			trips.append({"room": room_id, "x": position.x, "y": position.y}))
+	_place_dynamic_client(network, remote_id, client_actor, exit)
+	if not await _wait_until(func() -> bool: return trips.size() == 1):
+		_write_result({"ok": false, "error": "host did not accept the layout A door request", "trips": trips})
+		return
+	var folder := _result_path.get_base_dir()
+	if not await _wait_until(func() -> bool: return FileAccess.file_exists(folder.path_join("arrival-a.json"))):
+		_write_result({"ok": false, "error": "client did not verify its layout A arrival", "trips": trips})
+		return
+	_place_dynamic_client(network, remote_id, client_actor, exit)
+	host_actor.global_position = star.position
+	host_actor.velocity = Vector2.ZERO
+	if not await _wait_until(func() -> bool: return network.get_snapshot().get("layout_id") == "b"):
+		_write_result({"ok": false, "error": "automatic star pickup did not switch the host to layout B"})
+		return
 	var latest: Dictionary = network.get_snapshot()
-	var ok: bool = opening.layout_id == "a" and opening.routes.r1_right == "room_02" \
-		and latest.layout_id == "b" and latest.routes.r1_right == "room_04"
-	_write_result({"ok": ok, "opening": opening.layout_id, "active": latest.layout_id, "routes": latest.routes})
-	var client_path := _result_path.get_base_dir().path_join("client.json")
-	while not FileAccess.file_exists(client_path) and Time.get_ticks_msec() < deadline:
-		await create_timer(0.05).timeout
+	if not await _wait_until(func() -> bool: return trips.size() == 2):
+		_write_result({"ok": false, "error": "host did not accept the layout B door request", "trips": trips})
+		return
+	var ok: bool = opening.routes.r1_right == "room_02" and latest.routes.r1_right == "room_04" \
+		and trips[0].room == "room_02" and trips[1].room == "room_04"
+	_write_result({"ok": ok, "opening": opening.layout_id, "active": latest.layout_id,
+		"routes": latest.routes, "trips": trips, "stars_picked": latest.stars_picked})
+	await _wait_until(func() -> bool: return FileAccess.file_exists(folder.path_join("client.json")))
+
+func _place_dynamic_client(network: Node, player_id: String, actor: CharacterBody2D,
+		exit: Marker2D) -> void:
+	network.set_player_room(player_id, "room_01")
+	actor.global_position = exit.global_position
+	actor.velocity = Vector2.ZERO
 
 func _client_dynamic() -> void:
 	_pvp._lobby.set_address("127.0.0.1")
 	await _pvp._join_with_identity({})
-	var deadline := Time.get_ticks_msec() + 12000
+	if not await _wait_until(func() -> bool: return is_instance_valid(_pvp._active_map) \
+			and _pvp._map_room.set_local_ready(true)):
+		_write_result({"ok": false, "error": "client could not load and ready the map"})
+		return
+	var trips: Array[Dictionary] = []
+	_pvp._map_session_network.player_travelled.connect(func(_id: String, room_id: String, position: Vector2) -> void:
+		trips.append({"room": room_id, "x": position.x, "y": position.y}))
+	var exit: Marker2D = _pvp._active_map.get_node("Room01/Door_right")
+	var room_ids := ["room_02", "room_04"]
+	for i in range(room_ids.size()):
+		var layout := "a" if i == 0 else "b"
+		var destination: String = room_ids[i]
+		var arrival: Marker2D = _pvp._active_map.get_node("%s/Door_left" % destination.to_pascal_case())
+		if not await _wait_until(func() -> bool: return _can_enter_dynamic_door(layout, exit)):
+			_write_result({"ok": false, "error": "client never reached the exit in layout " + layout, "trips": trips})
+			return
+		_press_door_key()
+		if not await _wait_until(func() -> bool: return trips.size() == i + 1 \
+				and _pvp._visible_room_id == destination and not _pvp._room_fade.visible):
+			_write_result({"ok": false, "error": "client did not finish transitioning to " + destination, "trips": trips})
+			return
+		var position := Vector2(trips[i].x, trips[i].y)
+		if trips[i].room != destination or position.distance_to(arrival.global_position) > 24.0:
+			_write_result({"ok": false, "error": "client landed at the wrong entrance", "trips": trips})
+			return
+		if i == 0: _write_json(_result_path.get_base_dir().path_join("arrival-a.json"), trips[i])
+	var latest: Dictionary = _pvp._map_session_network.get_snapshot()
+	_write_result({"ok": _pvp._active_map.get_rooms().size() == 4, "active": latest.layout_id,
+		"routes": latest.routes, "trips": trips, "stars_picked": latest.stars_picked})
+
+func _can_enter_dynamic_door(layout: String, exit: Marker2D) -> bool:
+	var local_id := String(_pvp._session.get_local_identity().get("player_id", ""))
+	var actor: Node2D = _pvp._actors.get(local_id)
+	return _pvp._bridge.has_baseline() and is_instance_valid(actor) \
+		and _pvp._map_session_network.get_snapshot().get("layout_id") == layout \
+		and _pvp._visible_room_id == "room_01" \
+		and actor.global_position.distance_to(exit.global_position) < 35.0
+
+func _press_door_key() -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_F
+	event.pressed = true
+	Input.parse_input_event(event)
+	var release := event.duplicate() as InputEventKey
+	release.pressed = false
+	Input.parse_input_event(release)
+
+func _wait_until(predicate: Callable) -> bool:
+	var deadline := Time.get_ticks_msec() + DYNAMIC_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
-		if is_instance_valid(_pvp._active_map):
-			_pvp._map_room.set_local_ready(true)
-			var snapshot: Dictionary = _pvp._map_session_network.get_snapshot()
-			if _pvp._bridge.has_baseline() and snapshot.get("layout_id") == "b":
-				_write_result({"ok": _pvp._active_map.get_rooms().size() == 4
-						and snapshot.routes.r1_right == "room_04",
-					"active": snapshot.layout_id, "routes": snapshot.routes})
-				return
-		await create_timer(0.05).timeout
-	_write_result({"ok": false, "error": "layout B did not reach client"})
+		if predicate.call(): return true
+		await create_timer(0.025).timeout
+	return false
 
 func _host(ready_path: String) -> void:
 	_pvp._map_panel.select_map("demo_map",

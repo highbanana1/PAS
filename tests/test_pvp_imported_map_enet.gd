@@ -12,15 +12,24 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var dynamic := "--dynamic-layouts" in OS.get_cmdline_user_args()
-	var folder := OS.get_temp_dir().path_join("pas-pvp-map-%d" % OS.get_process_id())
-	DirAccess.make_dir_recursive_absolute(folder)
+	var artifact_root := OS.get_environment("PAS_TEST_ARTIFACTS")
+	if artifact_root.is_empty(): artifact_root = OS.get_temp_dir()
+	var folder := artifact_root.path_join("pas-pvp-map-%d" % OS.get_process_id())
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		_finish(false, "cannot create artifact directory", folder)
+		return
 	var ready_path := folder.path_join("ready.json")
 	var host_path := folder.path_join("host.json")
 	var client_path := folder.path_join("client.json")
 	var base := PackedStringArray(["--headless", "--path",
-		ProjectSettings.globalize_path("res://"), "--script", FIXTURE, "--"])
-	if dynamic: base.append("--map=dynamic_room_demo")
+		ProjectSettings.globalize_path("res://"), "--script", FIXTURE])
 	var host_args := base.duplicate()
+	var client_args := base.duplicate()
+	host_args.append_array(PackedStringArray(["--log-file", folder.path_join("host.log"), "--"]))
+	client_args.append_array(PackedStringArray(["--log-file", folder.path_join("client.log"), "--"]))
+	if dynamic:
+		host_args.append("--map=dynamic_room_demo")
+		client_args.append("--map=dynamic_room_demo")
 	host_args.append_array(PackedStringArray(["--role=host", "--port=0",
 		"--ready=" + ready_path, "--result=" + host_path]))
 	_host_pid = OS.create_process(OS.get_executable_path(), host_args, false)
@@ -28,7 +37,6 @@ func _run() -> void:
 	if _host_pid <= 0 or int(ready.get("port", 0)) <= 0:
 		_finish(false, "host did not publish a port", folder)
 		return
-	var client_args := base.duplicate()
 	client_args.append_array(PackedStringArray(["--role=client",
 		"--port=%d" % int(ready.port), "--result=" + client_path]))
 	_client_pid = OS.create_process(OS.get_executable_path(), client_args, false)
@@ -36,7 +44,9 @@ func _run() -> void:
 	var host: Dictionary = await _wait_json(host_path, 5000)
 	if dynamic:
 		var layout_ok: bool = client.get("ok", false) and host.get("ok", false) \
-			and client.get("routes") == host.get("routes")
+			and client.get("routes") == host.get("routes") \
+			and client.get("trips") == host.get("trips") \
+			and int(host.get("stars_picked", 0)) == 1 and int(client.get("stars_picked", 0)) == 1
 		_finish(layout_ok, "host=" + JSON.stringify(host) + " client=" + JSON.stringify(client), folder)
 		return
 	var hash := String(ready.get("sha256", ""))
@@ -73,6 +83,10 @@ func _wait_json(path: String, timeout_ms: int) -> Dictionary:
 	return {}
 
 func _finish(ok: bool, detail: String, folder: String) -> void:
+	var summary := FileAccess.open(folder.path_join("summary.json"), FileAccess.WRITE)
+	if summary != null:
+		summary.store_string(JSON.stringify({"ok": ok, "detail": detail}))
+		summary.close()
 	print("PVP_IMPORTED_MAP_ENET=", "PASS" if ok else "FAIL", " ", detail)
 	print("ARTIFACTS=", folder)
 	for pid in [_host_pid, _client_pid]:
