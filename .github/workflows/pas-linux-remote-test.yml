@@ -1,0 +1,95 @@
+name: PAS Linux remote input test
+
+on:
+  push:
+    branches: [feature/pas-linux-remote-test]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch the exact PAS commit
+        shell: bash
+        run: |
+          # The tracked PAS gitlink has no URL.
+          git init --quiet
+          git fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c submodule.recurse=false checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Prepare Linux dependencies
+        shell: bash
+        run: |
+          deps="$RUNNER_TEMP/pas-linux-deps"
+          mkdir -p "$deps" "$RUNNER_TEMP/pas-linux-dist" "$RUNNER_TEMP/pas-linux-report"
+          cd "$deps"
+          download() { curl --fail --location --silent --show-error --retry 3 "$1" --output "$2"; }
+          godot_asset=Godot_v4.7.2-stable_linux.x86_64
+          download "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$godot_asset.zip" godot.zip
+          download https://github.com/NodeTunnel/godot-plugin/releases/download/v1.1.1_beta/nodetunnel.zip nodetunnel.zip
+          download https://github.com/godotengine/webrtc-native/releases/download/1.2.2-stable/godot-extension-webrtc_native.zip webrtc.zip
+          printf '%s\n' \
+            'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  godot.zip' \
+            '174e6a59eddb93e698516395ecaad35fd2fdf3626b42023b8930a55f71c1171a  nodetunnel.zip' \
+            '98e9446921740d995bd9ca1be48798dc3c2ceed51e044a25ce18b3cff11f56e5  webrtc.zip' | sha256sum --check
+          download 'https://github.com/highbanana1/PAS/releases/download/pas-remote-input-test-20261201-v1/PAS-Remote-Input-Test-win64-20261201-v1.zip' windows-test.zip
+          unzip -q godot.zip
+          mv "$godot_asset" godot
+          download https://raw.githubusercontent.com/godotengine/godot/4.7.2-stable/LICENSE.txt GODOT_LICENSE.txt
+          download https://raw.githubusercontent.com/godotengine/godot/4.7.2-stable/COPYRIGHT.txt GODOT_COPYRIGHT.txt
+      - name: Build Linux ZIP
+        shell: bash
+        run: |
+          bash tests/portable/build-linux.sh "$RUNNER_TEMP/pas-linux-dist" "$RUNNER_TEMP/pas-linux-deps" \
+            2>&1 | tee "$RUNNER_TEMP/pas-linux-report/build.log"
+      - name: Run both peers from the extracted ZIP
+        shell: bash
+        run: |
+          bash tests/portable/smoke-linux.sh "$RUNNER_TEMP/pas-linux-dist/PAS-Remote-Input-Test-linux-x86_64-20261201-v1.zip" \
+            "$RUNNER_TEMP/pas-linux-report"
+      - name: Store test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pas-linux-test-report
+          path: ${{ runner.temp }}/pas-linux-report
+          if-no-files-found: ignore
+      - name: Store tested Linux ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pas-linux-tested-zip
+          path: ${{ runner.temp }}/pas-linux-dist/PAS-Remote-Input-Test-linux-x86_64-20261201-v1.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.repository == 'highbanana1/PAS' && github.ref == 'refs/heads/feature/pas-linux-remote-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pas-linux-tested-zip
+      - name: Attach the tested ZIP to the PAS prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag=pas-remote-input-test-20261201-v1
+          zip=PAS-Remote-Input-Test-linux-x86_64-20261201-v1.zip
+          repo=highbanana1/PAS
+          gh release view "$tag" --repo "$repo" --json isPrerelease --jq .isPrerelease | grep -qx true
+          assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')
+          if ! grep -Fxq "$zip" <<< "$assets"; then
+            gh release upload "$tag" "$zip" --repo "$repo"
+          else
+            gh release download "$tag" --repo "$repo" --pattern "$zip" --output "$RUNNER_TEMP/published.zip"
+            cmp "$zip" "$RUNNER_TEMP/published.zip"
+          fi
+          gh release view "$tag" --repo "$repo" --json assets --jq ".assets[] | select(.name == \"$zip\") | [.size, .url] | @tsv"
