@@ -32,7 +32,7 @@ cat > "$fresh/relay-native-check.gd" <<'GD'
 extends SceneTree
 
 func _initialize() -> void:
-	var native_peer := ClassDB.instantiate("NodeTunnelPeer")
+	var native_peer: Object = ClassDB.instantiate("NodeTunnelPeer")
 	var peer := WebRTCPeerConnection.new()
 	var initialized := peer.initialize() == OK
 	var ok := native_peer is MultiplayerPeer and initialized \
